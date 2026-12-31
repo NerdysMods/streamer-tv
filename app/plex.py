@@ -80,10 +80,16 @@ def ours(conf):
 
 
 def sync(conf, places):
-    """Switch on exactly these channels in Plex and have it read the guide again. places: {number: guide id}
+    """Switch on exactly these channels in Plex, tell it how many streams there are, and have it read the guide again. places: {number: guide id}
     Returns None if this tuner isn't in Plex, or how many channels were new to it."""
     want, new, keys = {str(n): k for n, k in places.items()}, 0, set()
-    for key, dev in ours(conf):
+    found = ours(conf)
+    if any(str(dev.get("tuners")) != str(conf["max"]) for _, dev in found):
+        try:
+            ask(conf, "POST", "/media/grabbers/devices/discover")  # Plex only reads the number of streams when it looks for tuners
+        except (ValueError, requests.RequestException) as e:  # the channels matter more
+            print("plex: streams at once:", str(e)[:160], flush=True)
+    for key, dev in found:
         on = {str(m.get("deviceIdentifier")): m.get("channelKey") for m in dev.get("ChannelMapping") or [] if str(m.get("enabled")).lower() in ("1", "true")}
         if on != want:
             new = max(new, len(set(want) - set(on)))
