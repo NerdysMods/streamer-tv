@@ -32,6 +32,22 @@ def site_order(v):
     return v
 
 
+def chat_look(v):
+    """Where the chat sits and how it looks, kept inside the screen."""
+    if not isinstance(v, dict):
+        raise Bad("That chat layout doesn't look right")
+    out = {**store.LOOK, **{k: v[k] for k in store.LOOK if k in v}}
+    for k, (low, high) in {"w": (10, 100), "h": (10, 100), "x": (0, 90), "y": (0, 90), "size": (50, 250), "back": (0, 100), "delay": (0, 60), "stay": (0, 600)}.items():
+        if isinstance(out[k], bool) or not isinstance(out[k], (int, float)) or not low <= out[k] <= high:
+            raise Bad("That chat layout doesn't look right")
+        out[k] = round(out[k], 1)
+    if out["from"] not in ("same", "all"):
+        raise Bad("That chat layout doesn't look right")
+    out["clean"] = out["clean"] is True
+    out["x"], out["y"] = min(out["x"], 100 - out["w"]), min(out["y"], 100 - out["h"])
+    return out
+
+
 class App:
     def __init__(self, config, live, plans, player, sessions):
         self.config, self.watch, self.plans, self.player, self.sessions = config, live, plans, player, sessions
@@ -47,7 +63,7 @@ class App:
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
                           "now": now[0][2] if now else "", "problems": self.watch.problems(x["id"])})
         return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent,
-                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "max": c["max"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
+                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "max": c["max"], "chat": c["chat"], "look": c["look"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
 
     def find(self, text):
@@ -114,6 +130,8 @@ class App:
             site_order(n["order"])
         if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "screen", "videos"):
             raise Bad("That setting doesn't look right")
+        n["look"] = None if n["look"] is None else chat_look(n["look"])
+        n["chat"] = None if n["chat"] is None else n["chat"] is True
         n["notify"], n["on"] = bool(n["notify"]), bool(n["on"])
         c["channels"] = [n if x["id"] == n["id"] else x for x in c["channels"]] + ([] if old else [n])
         self.config.update(channels=c["channels"])
@@ -143,6 +161,10 @@ class App:
             new["offline"] = b["offline"]
         if "sponsors" in b:
             new["sponsors"] = b["sponsors"] is True
+        if "chat" in b:
+            new["chat"] = b["chat"] is True
+        if "look" in b:
+            new["look"] = chat_look(b["look"])
         if "max" in b:
             if not isinstance(b["max"], int) or not 1 <= b["max"] <= 20:
                 raise Bad("Pick a number from 1 to 20")

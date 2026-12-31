@@ -28,7 +28,7 @@ def shows(config, watch, plans, c, now=None):
     if order:
         v = on[order[0]]
         game = v["game"] or next((x["game"] for x in on.values() if x["game"]), "")
-        start = min(now, max(v["start"], now - 12 * 3600))
+        start = min(now, max(v["start"] or now - 1800, now - 12 * 3600))
         t = (int(now) // 1800 + 5) * 1800  # nobody knows when a stream ends, so say two hours or so and move it along
         out.append((start, t, "LIVE: " + v["title"], game, "Live on %s.%s" % (" and ".join(store.NAMES[s] for s in order), " " + game + "." if game else ""), game or "Live stream"))
     end = now + 26 * 3600

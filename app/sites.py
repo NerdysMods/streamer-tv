@@ -25,7 +25,7 @@ def when(text):
         d = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
         return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
     except ValueError:
-        return time.time()
+        return 0  # not known
 
 
 def live(title, start, game="", viewers=0, video=""):
@@ -78,7 +78,7 @@ def youtube(ref):
             raise ValueError("YouTube's page looked different than usual")
         return {"id": cid, "name": _find(r'<meta property="og:title" content="([^"]*)', t), "image": _find(r'<meta property="og:image" content="([^"]*)', t), "live": None}
     cid = _find(r'"channelId":"(UC[\w-]{22})"', t)
-    on = '"isLiveNow":true' in t
+    on = '"isLive":true' in t and '"isLiveContent":true' in t and '"isUpcoming":true' not in t
     m = re.search(r'"videoViewCountRenderer":\{"viewCount":\{(?:"simpleText":"|"runs":\[\{"text":")([\d,]+)', t)
     return {"id": cid, "name": _find(r'"ownerChannelName":"([^"]*)"', t) or _find(r'"author":"([^"]*)"', t), "image": "",
             "live": live(_find(r'<meta property="og:title" content="([^"]*)', t), when(_find(r'"startTimestamp":"([^"]+)', t)), "", int(m.group(1).replace(",", "")) if m else 0, video) if on else None}

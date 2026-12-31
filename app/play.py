@@ -1,6 +1,6 @@
 """Plays a channel for as long as someone watches it. Nothing here runs until Plex asks for a channel."""
 import json, os, queue, re, shutil, signal, subprocess, threading, time
-from . import screens, sites, store, ts
+from . import chat, screens, sites, store, ts
 
 LEAD = 5            # seconds of video to stay ahead, so a short hiccup doesn't show
 OFFLINE_MAX = 3 * 3600
@@ -81,7 +81,7 @@ class Source:
                 p.wait(3)
             except subprocess.TimeoutExpired:
                 pass
-            for f in (p.stdout, p.stderr):
+            for f in (p.stdin, p.stdout, p.stderr):
                 try:
                     f and f.close()
                 except (OSError, ValueError):
@@ -90,12 +90,144 @@ class Source:
 
 COPY = ["ffmpeg", "-hide_banner", "-v", "error", "-fflags", "+genpts+discardcorrupt", "-probesize", "3M", "-analyzeduration", "3M", "-f", "mpegts", "-i", "pipe:0",
         "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-flush_packets", "1", *screens.OUT, "pipe:1"]
+NEW = object()   # in a source's queue: what follows starts over, because the chat was moved or turned on or off
+CHAT_FPS = 8
 
 
-def live_source(site, ref, quality):
+def with_chat(look, size, fd):
+    """The same, but with a picture of the chat laid over the video. This has to redo the whole video, so it needs real CPU."""
+    vw, vh, fps, _ = size
+    x, y, w, h = box(look, vw, vh)
+    return ["ffmpeg", "-hide_banner", "-v", "error", "-fflags", "+genpts+discardcorrupt", "-probesize", "3M", "-analyzeduration", "3M", "-thread_queue_size", "256", "-f", "mpegts", "-i", "pipe:0",
+            "-thread_queue_size", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-r", str(CHAT_FPS), "-i", "pipe:%d" % fd,
+            "-filter_complex", "[0:v:0][1:v]overlay=%d:%d:eof_action=pass:format=yuv420[v]" % (x, y), "-map", "[v]", "-map", "0:a:0", "-c:a", "copy",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "10M", "-bufsize", "16M", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-flush_packets", "1", *screens.OUT, "pipe:1"]
+
+
+def box(look, vw, vh):
+    even = lambda v: max(2, int(v) // 2 * 2)
+    w, h = even(vw * look["w"] / 100), even(vh * look["h"] / 100)
+    return min(int(vw * look["x"] / 100) // 2 * 2, vw - w), min(int(vh * look["y"] / 100) // 2 * 2, vh - h), w, h
+
+
+class Live(Source):
+    """A live stream. look() says how the chat should look right now, or None for no chat. It can change while playing."""
+
+    def __init__(self, feeder, look=lambda: None, room=None):
+        self.q, self.procs, self.note, self.ended, self.watch, self.log = queue.Queue(64), [], "", False, False, []
+        self.look, self.room, self.stage, self.size = look, room, None, None
+        self.feeder = self._run(feeder, subprocess.DEVNULL, subprocess.PIPE)
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _put(self, x):
+        while not self.ended:
+            try:
+                return self.q.put(x, timeout=1)
+            except queue.Full:
+                pass
+
+    def _start(self, look):
+        r = w = None
+        if look:
+            r, w = os.pipe()
+        cmd = with_chat(look, self.size, r) if look else COPY
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=[r] if look else [])
+        self.procs.append(p)
+        threading.Thread(target=self._listen, args=(p,), daemon=True).start()
+        if look:
+            os.close(r)
+            _, _, cw, ch = box(look, *self.size[:2])
+            threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1])), daemon=True).start()
+        p.done = threading.Event()
+        threading.Thread(target=self._out, args=(p,), daemon=True).start()
+        return p
+
+    def _chat(self, p, fd, view):
+        """ffmpeg takes a picture whenever it needs the next one, so this always has the newest ready."""
+        try:
+            while p.poll() is None and not self.ended:
+                b = memoryview(view.frame())
+                while b:
+                    b = b[os.write(fd, b):]
+        except OSError:
+            pass
+        except Exception as e:
+            print("chat picture:", repr(e)[:200], flush=True)
+        finally:
+            os.close(fd)
+
+    def _out(self, p):
+        try:
+            while p is self.stage or self.stage is None or not p.done.is_set():
+                b = p.stdout.read1(65536)
+                if not b:
+                    break
+                if p.done.is_set():
+                    break
+                self._put(b)
+        except (OSError, ValueError):
+            pass
+        p.done.set()
+
+    def _swap(self, look):
+        old = self.stage
+        if old:
+            old.done.set()
+            try:
+                os.killpg(old.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            old.wait()
+            self._put(NEW)
+        self.stage = self._start(look)
+
+    def _pump(self):
+        try:
+            look, held, tries, started = self.look(), bytearray(), 0, False
+            while not self.ended:
+                b = self.feeder.stdout.read1(262144)
+                if not b:
+                    break
+                if not started or (look and not self.size):
+                    held += b
+                    if self.look() and not self.size and len(held) < 1_200_000:
+                        continue
+                    if self.look():
+                        self.size = self.size or shape(bytes(held))
+                    look = self.look() if self.size else None
+                    self._swap(look)
+                    started, b, held = True, bytes(held), bytearray()
+                now = self.look()
+                if now != look:
+                    if now and not self.size:  # chat was turned on while playing: look at the video first
+                        look = now
+                        held += b
+                        continue
+                    look = now
+                    self._swap(look)
+                try:
+                    self.stage.stdin.write(b)
+                    self.stage.stdin.flush()
+                except (OSError, ValueError):
+                    tries += 1
+                    if self.ended or tries > 3:
+                        break
+                    self._swap(look)
+        except Exception as e:
+            print("live:", repr(e)[:300], flush=True)
+        if self.stage and not self.ended:
+            try:
+                self.stage.stdin.close()
+            except OSError:
+                pass
+            self.stage.done.wait(15)
+        self._put(b"")
+
+
+def live_source(site, ref, quality, look=lambda: None, room=None):
     url = {"twitch": "https://www.twitch.tv/", "kick": "https://kick.com/", "youtube": "https://www.youtube.com/watch?v="}[site] + ref
-    return Source(COPY, ["streamlink", "--loglevel", "info", "-O", "--stream-timeout", "300", "--stream-segment-attempts", "4", "--retry-open", "2",
-                         "--stream-sorting-excludes", ">" + quality, url, "best"])
+    return Live(["streamlink", "--loglevel", "info", "-O", "--stream-timeout", "300", "--stream-segment-attempts", "4", "--retry-open", "2",
+                 "--stream-sorting-excludes", ">" + quality, url, "best"], look, room)
 
 
 def video_urls(video, quality):
@@ -140,6 +272,7 @@ class Session:
         self.raw = write
         self.join = ts.Joiner(self.write)
         self.shape, self.source, self.bad = None, None, {}
+        self.room, self.asked, self.site = None, 0, ""
 
     def write(self, b):
         if self.stop:
@@ -187,7 +320,10 @@ class Session:
                     looked = time.time()
                     if self.choices():
                         return got
-                if b:
+                if b is NEW:
+                    self.join.begin()
+                    sample = bytearray()
+                elif b:
                     if fresh:
                         fresh, src.note = False, ""
                     self.join.feed(b)
@@ -211,7 +347,8 @@ class Session:
                         return got
                     self.join.begin()
                     fresh = True
-                    self.join.feed(ready[0])
+                    if ready[0] is not NEW:
+                        self.join.feed(ready[0])
         finally:
             self.source = None
             src.close()
@@ -236,6 +373,34 @@ class Session:
         threading.Thread(target=job, daemon=True).start()
         return None
 
+    def look(self):
+        """How the chat should look right now, or None for no chat. Asked many times a second, so it only looks every second."""
+        now = time.time()
+        if now - self.asked > 1:
+            self.asked = now
+            c = self.player.config
+            ch = c.channel(self.ch["id"]) or self.ch
+            self.now_look = {**store.LOOK, **c.usual(ch, "look")} if c.usual(ch, "chat") else None
+            state = self.player.watch.state(ch["id"])
+            want = {}
+            if self.now_look:
+                self.room = self.room or chat.Room()
+                for s, v in state.items():
+                    if v and ch[s] and (s == self.site or self.now_look["from"] == "all"):
+                        want[s] = v["video"] if s == "youtube" else ch[s]
+            if self.room:
+                self.room.want(want)
+        return self.now_look
+
+    def room_(self):
+        self.look()
+        self.room = self.room or chat.Room()
+        return self.room
+
+    def end(self):
+        if self.room:
+            self.room.close()
+
     # What to play, most wanted first
 
     def choices(self):
@@ -254,9 +419,9 @@ class Session:
             fresh = False
             if pick:
                 site, info = pick[0]
-                self.title, self.what = info["title"], site
+                self.title, self.what, self.site, self.asked = info["title"], site, site, 0
                 t = time.time()
-                src = live_source(site, info["video"] if site == "youtube" else self.ch[site], self.player.config.usual(self.ch, "quality"))
+                src = live_source(site, info["video"] if site == "youtube" else self.ch[site], self.player.config.usual(self.ch, "quality"), self.look, self.room_())
                 ok = self.play(src, "Live on " + store.NAMES[site])
                 if not ok or time.time() - t < 30:
                     self.bad[site] = time.time() + 45  # didn't work, so give the next site a turn
@@ -351,6 +516,7 @@ class Player:
 
     def close(self, s):
         s.stop = True
+        s.end()
         with self.lock:
             self.sessions.pop(s.id, None)
 

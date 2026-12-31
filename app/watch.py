@@ -14,6 +14,7 @@ class Watch:
         self.lock = threading.RLock()
         old = store.read_json("live.json", {})
         self.seen = old.get("seen", {})    # channel -> when it was last live, so a restart doesn't send alerts again
+        self.idle = old.get("idle", [])    # channels that were offline at some point, so an alert means they really just started
         self.s = {}                         # channel -> site -> {"live", "at", "err", "tries"}
         self.pool = ThreadPoolExecutor(6)
         self.changed = threading.Event()
@@ -135,14 +136,18 @@ class Watch:
             for c in chans:
                 on = {s: v for s, v in self.state(c["id"]).items() if v}
                 if not on:
+                    if c["id"] not in self.idle and all(self.s.get(c["id"], {}).get(s, {}).get("at") and not self.s[c["id"]][s]["err"] for s in store.SITES if c[s]):
+                        self.idle.append(c["id"])
                     continue
                 last = self.seen.get(c["id"], 0)
                 self.seen[c["id"]] = now
-                began = min(v["start"] for v in on.values())
-                if now - last > BACK and (last or now - began < BACK) and now - began < 3 * 3600 and c["notify"]:
+                began = min((v["start"] for v in on.values() if v["start"]), default=0)
+                if now - last > BACK and (c["id"] in self.idle or began and now - began < BACK) and (not began or now - began < 3 * 3600) and c["notify"]:
                     news.append((c, on))
-            self.seen = {k: v for k, v in self.seen.items() if k in {c["id"] for c in chans}}
-            store.write_json("live.json", {"seen": self.seen})
+            ids = {c["id"] for c in chans}
+            self.seen = {k: v for k, v in self.seen.items() if k in ids}
+            self.idle = [k for k in self.idle if k in ids]
+            store.write_json("live.json", {"seen": self.seen, "idle": self.idle})
         conf = self.config.get()
         for c, on in news:
             if conf["ntfy"]["on"] and conf["ntfy"]["url"]:
