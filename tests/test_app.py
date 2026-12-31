@@ -228,6 +228,63 @@ class Queue(Base):
             sites.videos = was
 
 
+class Shuffle(Base):
+    def test_random_shows_each_one_once_and_keeps_the_place(self):
+        was, asked = sites.videos, []
+        sites.videos = lambda c, count=40: asked.append(count) or [{"id": "v%d" % i, "site": "youtube", "url": "u%d" % i, "title": "T%d" % i, "secs": 1000} for i in range(30)]
+        try:
+            self.c.update(offline="videos", resume="random")
+            first = self.p.now(self.ch)
+            self.assertEqual(asked, [plans.MANY])
+            self.assertEqual(self.p.items(self.ch)[0]["id"], first["id"])  # the guide says what will really play
+            self.p.mark(self.ch, first, 300, True)
+            p = plans.Plans(self.c)
+            self.assertEqual((p.now(self.ch)["id"], p.items(self.ch)[0]["waits"]), (first["id"], 300))
+            got = []
+            for _ in range(40):
+                n = p.now(self.ch)
+                if got:
+                    self.assertEqual(n["id"], after)
+                after = p.after(self.ch, n)["id"]
+                got.append(n["id"])
+                p.finish(self.ch, n)
+                if len(got) == 30:
+                    after = p.now(self.ch)["id"]
+            self.assertEqual(len(set(got[:30])), 30)
+            self.assertNotEqual(got[:30], ["v%d" % i for i in range(30)])
+            self.assertNotEqual(got[29], got[30])
+            self.assertEqual(asked, [plans.MANY])
+        finally:
+            sites.videos = was
+
+
+class Arrange(Base):
+    def test_plex_keeps_its_places(self):
+        a = web.App(self.c, self.w, self.p, self.pl, None)
+        self.c.update(channels=[{**self.ch, "id": i, "slot": i, "num": n, "name": i.upper(), "image": "https://x/" + i} for i, n in (("aa", 101), ("bb", 105), ("cc", 107))])
+        before = [(x["GuideNumber"], x["URL"]) for x in guide.lineup(self.c, "http://h")]
+        was, web.plex.find = web.plex.find, lambda c: "http://p/x"
+        try:
+            self.assertEqual(a.arrange(["cc", "aa", "bb"]), {"done": False, "link": "http://p/x"})
+        finally:
+            web.plex.find = was
+        after = guide.lineup(self.c, "http://h")
+        self.assertEqual([(x["GuideNumber"], x["URL"]) for x in after], before)
+        self.assertEqual([x["GuideName"] for x in after], ["CC", "AA", "BB"])
+        self.assertEqual(self.c.place("aa")["id"], "cc")
+        self.assertIn('<channel id="streamer.aa"><display-name>CC</display-name><display-name>101</display-name><icon src="http://h/img/cc.jpg"/>', guide.xmltv(self.c, self.w, self.p, "http://h").decode())
+        for bad in (None, ["aa"], ["aa", "bb", "bb"], ["aa", "bb", "dd"], [1, 2, 3]):
+            self.assertRaises(web.Bad, a.arrange, bad)
+        self.w.check_now = lambda *x, **k: None
+        a.save_channel({"id": "cc", "name": "New", "slot": "evil"})
+        self.assertEqual(self.c.channel("cc")["slot"], "aa")
+
+    def test_channels_from_before_keep_their_place(self):
+        self.c.d["channels"] = [{k: v for k, v in self.ch.items() if k != "slot"}]
+        self.c.save()
+        self.assertEqual(store.Config().place("aa")["name"], "Paula & Co")
+
+
 class SecondChannel(Base):
     def test_plays_another_channel(self):
         was, asked = sites.videos, []
