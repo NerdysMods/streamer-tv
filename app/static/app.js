@@ -78,7 +78,7 @@ function draw() {
     $(".out").onclick = () => leave(false); drawn = "";
   }
   $("nav").innerHTML = [["home", "", "Streamers"], ["settings", "settings", "Settings"], ["plex", "plex", "Add to Plex"]].map(x => '<a href="#' + x[1] + '"' + (x[0] === p ? ' aria-current="page"' : "") + ">" + x[2] + "</a>").join("");
-  $("footer").textContent = "Version " + D.version;
+  $("footer").innerHTML = "Version " + esc(D.version) + ' \u00B7 <a href="https://github.com/NerdysMods/streamer-tv/releases" target="_blank" rel="noopener noreferrer">What\'s new</a>';
   if (p === "home") { if (drawn !== "home") { home(); drawn = "home"; } lists(); }
   else if (drawn !== p) { drawn = p; (p === "settings" ? settings : plexPage)($("#main")); }
 }
