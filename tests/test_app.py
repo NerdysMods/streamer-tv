@@ -488,6 +488,19 @@ class ConnectPlex(Base):
             web.plex.find = was
         self.assertEqual(self.c.get()["plex_at"], "10.0.0.5")
 
+    def test_plex_hears_how_many_streams(self):
+        self.connect()
+        self.assertEqual(self.x.count("POST", "discover"), 0)
+        self.x.offers = 6
+        self.w.changed.clear()
+        self.a.save_settings({"max": 6})
+        self.assertTrue(self.w.changed.is_set())
+        self.assertTrue(self.a.tell_plex()["done"])
+        self.assertTrue(self.a.tell_plex()["done"])
+        self.assertEqual((self.x.tuners, self.x.count("POST", "discover")), (6, 1))
+        self.x.looks, self.x.tuners = False, 2
+        self.assertTrue(self.a.tell_plex()["done"])  # the channels still get through
+
     def test_when_it_cannot(self):
         self.assertFalse(self.a.tell_plex()["done"])
         self.assertTrue(self.c.get()["plex_stale"])

@@ -7,6 +7,7 @@ from urllib.parse import parse_qsl, urlsplit
 class Plex:
     def __init__(self, device="ABCD1234", key="the-key"):
         self.device, self.key, self.approved, self.on, self.calls, self.added = device, key, False, {}, [], True
+        self.tuners, self.offers, self.looks = 3, 3, True  # streams it knows of, and would find if it looked again
         me = self
 
         class H(BaseHTTPRequestHandler):
@@ -28,9 +29,12 @@ class Plex:
                 if self.headers.get("X-Plex-Token") != me.key:
                     return self.out(401)
                 if u.path == "/livetv/dvrs":
-                    d = {"key": "1", "deviceId": me.device, "uuid": "device://tv.plex.grabbers.hdhomerun/" + me.device, "ChannelMapping": [{"channelKey": k, "deviceIdentifier": n, "enabled": "1", "lineupIdentifier": n} for n, k in me.on.items()]}
+                    d = {"key": "1", "deviceId": me.device, "uuid": "device://tv.plex.grabbers.hdhomerun/" + me.device, "tuners": str(me.tuners), "ChannelMapping": [{"channelKey": k, "deviceIdentifier": n, "enabled": "1", "lineupIdentifier": n} for n, k in me.on.items()]}
                     other = {"key": "9", "deviceId": "FFFF0000", "uuid": "device://x/FFFF0000", "ChannelMapping": []}
                     return self.out(200, {"MediaContainer": {"Dvr": [{"key": "5", "Device": [other]}] + ([{"key": "2", "Device": [d]}] if me.added else [])}})
+                if u.path == "/media/grabbers/devices/discover" and self.command == "POST":
+                    me.tuners = me.offers
+                    return self.out(200 if me.looks else 500, {})
                 if u.path == "/media/grabbers/devices/1/channelmap" and self.command == "PUT":
                     on = [n for n in q.get("channelsEnabled", "").split(",") if n]
                     me.on = {n: q["channelMappingByKey[%s]" % n] for n in on if q.get("channelMapping[%s]" % n) == n and "channelMappingByKey[%s]" % n in q}
