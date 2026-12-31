@@ -1,4 +1,4 @@
-import os, sys, tempfile, time, unittest
+import os, shutil, sys, tempfile, time, unittest
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 from app import chat, guide, play, plans, sites, store, ts, watch, web  # noqa: E402
@@ -304,6 +304,26 @@ class Chat(Base):
         self.c.update(channels=[{**self.ch, "chat": False, "mark": True}])
         s.asked, s.site = 0, "twitch"
         self.assertEqual((s.look()["chat"], s.look()["mark"]), (False, "twitch"))
+
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class Playing(Base):
+    def test_a_slow_start_is_forgiven(self):
+        got = []
+        s = self.pl.open(self.ch, got.append)
+        s.t0 -= 30
+        self.assertTrue(s.play(play.Source([sys.executable, os.path.join(os.path.dirname(__file__), "fakes.py"), "320x180", "30", "48000", "4", "0", "0", "440"]), "Video"))
+        self.assertGreater(s.lead, -1)
+        self.assertEqual(s.playing, "Video")
+
+    def test_a_still_picture_always_works(self):
+        got = []
+        s = self.pl.open(self.ch, got.append)
+        s.shape = (0, 0, 60, 0)
+        n = []
+        s.still("Offline right now", lambda: n.append(1) or len(n) > 3)
+        self.assertTrue(got)
 
 
 class Clock(unittest.TestCase):
