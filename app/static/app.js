@@ -135,6 +135,38 @@ function orderBox(el, list) {
   show(); return () => list.slice();
 }
 
+// Where chat sits on the picture. Returns get(), which gives the layout back
+const TALK = [["Mika", "#ff9bd2", "no way that just worked"], ["old_dave", "#7fb8ff", "I've been here since the 12 viewer days"], ["Ren", "#7fe08a", "LETS GOOO"], ["sofa_king", "#ffc04d", "what's the next stop?"], ["Jules", "#d59bff", "hi from Texas"], ["bean", "#5fd9d9", "clip that"], ["Tomas", "#ff7f7f", "the timing on that was perfect, do it again"], ["Kit", "#c8d64b", "gg"]];
+const SPOTS = { "Top left": [1, 4], "Top right": [99, 4], "Bottom left": [1, 96], "Bottom right": [99, 96] };
+function chatBox(el, look, back) {
+  const l = { ...look }, slide = (n, label, min, max, unit) => "<label>" + label + ' <span class="dim" data-v="' + n + '"></span><input type="range" name="' + n + '" min="' + min + '" max="' + max + '" value="' + l[n] + '" data-u="' + unit + '"></label>';
+  el.innerHTML = '<div class="stage">' + (back ? '<img src="' + esc(back) + '" alt="" referrerpolicy="no-referrer">' : "") + '<div class="talk" tabindex="0" role="group" aria-label="Chat. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><div class="say">' +
+    TALK.map(t => '<p><b style="color:' + t[1] + '">' + t[0] + ":</b> " + esc(t[2]) + "</p>").join("") + '</div><i class="corner" title="Drag to change the size"></i></div></div><p class="dim" style="margin-top:8px">Drag the chat where you want it. Pull its corner to change the size.</p><div class="acts spots">' +
+    Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Text size", 50, 250, "%") + slide("back", "Dark background", 0, 100, "%") + "</div>" +
+    '<div class="pair"><label>Show chat from<select name="from">' + options({ same: "The site you're watching", all: "Every site they're live on" }, l.from) + '</select></label><label>Messages stay<select name="stay">' + options({ 0: "Until there's no room", 15: "15 seconds", 30: "30 seconds", 60: "1 minute" }, String(l.stay)) + "</select></label></div>" +
+    '<label>Hold chat back <span class="dim" data-v="delay"></span><input type="range" name="delay" min="0" max="40" value="' + l.delay + '" data-u=" seconds"><small>Plex is a bit behind the live stream. If chat reacts before you see it happen, raise this</small></label>' +
+    '<label class="tick"><input type="checkbox" name="clean"' + (l.clean ? " checked" : "") + "><span>Hide bots and !commands</span></label>";
+  const st = $(".stage", el), t = $(".talk", el), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r1 = v => Math.round(v * 10) / 10;
+  const show = () => {
+    l.w = r1(clamp(l.w, 10, 100)); l.h = r1(clamp(l.h, 10, 100)); l.x = r1(clamp(l.x, 0, Math.min(90, 100 - l.w))); l.y = r1(clamp(l.y, 0, Math.min(90, 100 - l.h)));
+    t.style.cssText = "left:" + l.x + "%;top:" + l.y + "%;width:" + l.w + "%;height:" + l.h + "%;font-size:" + Math.max(4, st.clientHeight * .024 * l.size / 100) + "px;--b:" + l.back / 100;
+    $$("[data-v]", el).forEach(s => { const i = $('[name="' + s.dataset.v + '"]', el); s.textContent = i.value + i.dataset.u; });
+  };
+  t.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); t.focus({ preventScroll: true });
+    const grow = e.target.classList.contains("corner"), b = st.getBoundingClientRect(), o = { ...l }, x = e.clientX, y = e.clientY;
+    const move = m => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - x) / b.width * 100, dy = (m.clientY - y) / b.height * 100; if (grow) { l.w = Math.min(o.w + dx, 100 - l.x); l.h = Math.min(o.h + dy, 100 - l.y); } else { l.x = o.x + dx; l.y = o.y + dy; } show(); };
+    const up = m => { if (m.pointerId !== e.pointerId) return; removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  };
+  t.onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return; e.preventDefault(); if (e.shiftKey) { l.w += d[0]; l.h += d[1]; } else { l.x += d[0]; l.y += d[1]; } show(); };
+  $$("[data-spot]", el).forEach(b => { b.onclick = () => { const [x, y] = SPOTS[b.dataset.spot]; l.x = x > 50 ? x - l.w : x; l.y = y > 50 ? y - l.h : y; show(); }; });
+  $$("[name]", el).forEach(i => { i.oninput = () => { l[i.name] = i.type === "checkbox" ? i.checked : i.name === "from" ? i.value : +i.value; show(); }; });
+  show(); new ResizeObserver(show).observe(st);
+  return () => ({ ...l });
+}
+const thumb = c => c.live.youtube ? "https://i.ytimg.com/vi/" + c.live.youtube.video + "/maxresdefault_live.jpg" : c.live.twitch ? "https://static-cdn.jtvnw.net/previews-ttv/live_user_" + c.twitch + "-1280x720.jpg" : "";
+
 // One streamer's settings
 
 function closeBox() { const m = $(".modal"); if (m) { m.remove(); document.documentElement.style.overflow = ""; if (closeBox.back && closeBox.back.isConnected) closeBox.back.focus(); } }
@@ -149,10 +181,12 @@ function edit(c) {
     '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + QUALITY[S.quality].toLowerCase() + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
     '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + OFFLINE[S.offline].toLowerCase() + ")", ...OFFLINE }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label>' +
     '<fieldset><legend>Which site to use when they\'re live on more than one</legend><label class="tick"><input type="checkbox" name="same"' + (c.order ? "" : " checked") + '><span>Usual order (' + S.order.map(s => NAME[s]).join(", ") + ')</span></label><div class="ord"' + (c.order ? "" : " hidden") + "></div></fieldset>" +
+    '<label>Chat over the stream<select name="chat">' + options({ "": "Usual (" + (S.chat ? "on" : "off") + ")", off: "Off", on: "On, in the usual spot", own: "On, in its own spot" }, c.chat === null ? (c.look ? "own" : "") : c.chat ? (c.look ? "own" : "on") : "off") + '</select></label><div class="own" hidden></div>' +
     '<label class="tick"><input type="checkbox" name="notify"' + (c.notify ? " checked" : "") + "><span>Send a phone alert when they go live" + (S.ntfy.on ? "" : "<small>Alerts are off right now. Turn them on in Settings</small>") + "</span></label>" +
     '<label class="tick"><input type="checkbox" name="on"' + (c.on ? " checked" : "") + '><span>Show this channel in Plex</span></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn quiet x">Cancel</button><button type="button" class="btn quiet red last">Remove</button></div></form>';
   document.body.appendChild(m); document.documentElement.style.overflow = "hidden";
   const f = $("form", m), get = orderBox($(".ord", m), usual.concat(SITES.filter(s => !usual.includes(s)))), need = () => { $(".need", f).hidden = (f.offline.value || S.offline) !== "videos" || !!f.youtube.value.trim(); };
+  let look = null; const own = () => { const o = $(".own", f), v = f.chat.value === "own"; o.hidden = !v; if (v && !look) look = chatBox(o, c.look || S.look, thumb(c)); }; f.chat.onchange = own; own();
   f.same.onchange = () => { $(".ord", f).hidden = f.same.checked; }; f.offline.onchange = f.youtube.oninput = need; need();
   $$(".x", m).forEach(b => { b.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); };
   $(".x", f).focus();
@@ -165,7 +199,7 @@ function edit(c) {
       const r = (await api("/api/find", { text: full })), hit = r.found.find(x => x.site === s && x.id);
       if (r.sure !== s || !hit) throw new Error("That " + NAME[s] + " link is for another site"); sites[s] = hit.id; if (s === "youtube") sites.handle = hit.handle || ""; if (!c.image) c.image = hit.image || "";
     }
-    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
+    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, chat: f.chat.value === "" ? null : f.chat.value !== "off", look: f.chat.value === "own" ? look() : null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
     closeBox(); toast("Saved"); await load();
   }); };
 }
@@ -178,6 +212,7 @@ function settings(el) {
     '<label>Picture quality<select name="quality">' + options(QUALITY, s.quality) + '</select><small>If a stream doesn\'t have it, the next one down is used</small></label><label>When they\'re offline<select name="offline">' + options(OFFLINE, s.offline) + "</select></label>" +
     '<label class="tick"><input type="checkbox" name="sponsors"' + (s.sponsors ? " checked" : "") + '><span>Skip sponsor parts in YouTube videos<small>Uses SponsorBlock, where viewers mark them. Not for live streams</small></span></label>' +
     '<label>Streams at once<input name="max" type="number" min="1" max="20" value="' + s.max + '" style="max-width:110px" required><small>Nothing runs unless someone is watching. Plex reads this when you add the tuner</small></label><p class="err" role="alert"></p><button class="btn main">Save</button></form>' +
+    '<form class="card" id="chat"><h2>Chat over the stream</h2><p class="dim">Shows live chat on top of the picture. The server has to redraw the whole video for this, so it uses much more CPU while someone is watching.</p><label class="tick"><input type="checkbox" name="chat"' + (s.chat ? " checked" : "") + '><span>Show chat on every live stream<small>You can also turn it on or off, or move it, for a single streamer</small></span></label><div class="where"></div><p class="err" role="alert"></p><button class="btn main">Save</button><small style="display:block;margin-top:8px">If you\'re watching, it changes within a few seconds</small></form>' +
     '<form class="card" id="ntfy"><h2>Phone alerts</h2><p class="dim">Get a message through ntfy when someone goes live. You can turn it off for single streamers.</p><label class="tick"><input type="checkbox" name="on"' + (s.ntfy.on ? " checked" : "") + '><span>Tell me when a streamer goes live</span></label><label>ntfy address<input name="url" value="' + esc(s.ntfy.url) + '" placeholder="https://ntfy.sh/my-streamers" autocomplete="off" spellcheck="false"><small>The server and the topic you follow in the ntfy app</small></label>' +
     '<label>Access token<input name="token" type="password" autocomplete="off" placeholder="' + (s.ntfy.set ? "Saved. Leave empty to keep it" : "Only if your ntfy needs one") + '"></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn test">Send a test</button></div></form>' +
     '<form class="card" id="plex"><h2>Plex guide updates</h2><p class="dim">Optional. With this, the guide in Plex changes within a minute or two of someone going live. Without it, channels still play, but the guide only changes when Plex refreshes it.</p><label>Plex address<input name="url" value="' + esc(s.plex.url) + '" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false"></label>' +
@@ -186,6 +221,7 @@ function settings(el) {
     '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
   const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
   const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
+  on("#chat", "Saving", f => save({ chat: f.chat.checked, look: place() })); const live = D.channels.find(c => thumb(c)), place = chatBox($(".where", el), s.look, live && thumb(live));
   const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
   const n = on("#ntfy", "Saving", async f => { if (f.on.checked && !f.url.value.trim()) throw new Error("Type your ntfy address first"); await save(ntfyPart(f)); f.token.value = ""; });
   $(".test", n).onclick = e => busy(e.target, "Sending", async () => { await api("/api/settings", ntfyPart(n)); await api("/api/ntfy/test", {}); toast("Sent. Check your phone"); });

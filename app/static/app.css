@@ -93,6 +93,17 @@ legend { padding: 0; font-size: 14px; font-weight: 500; }
 .or { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 6px 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
 .or b { flex: 1; font-weight: 500; }
 .or .btn { padding: 4px 11px; }
+input[type=range] { padding: 0 !important; height: 26px; border: 0 !important; background: none !important; accent-color: #3b9cff; }
+.stage { position: relative; aspect-ratio: 16 / 9; margin-top: 16px; border-radius: 8px; overflow: hidden; background: linear-gradient(160deg, #3b5f7a, #6f8f6a 55%, #8a7348); touch-action: none; user-select: none; }
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.talk { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 5px; outline: 1px dashed rgb(255 255 255 / .75); cursor: move; touch-action: none; }
+.talk:focus-visible { outline: 2px solid var(--link); }
+.say { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: .45em; border-radius: .5em; background: rgb(10 12 16 / var(--b)); color: #f5f7fa; font-weight: 500; line-height: 1.45; text-shadow: 0 0 .15em #000, 0 0 .15em #000, 0 0 .15em #000; }
+.say p { flex: none; overflow-wrap: anywhere; margin-top: .28em; }
+.corner { position: absolute; right: -4px; bottom: -4px; width: 26px; height: 26px; cursor: nwse-resize; border-right: 4px solid #fff; border-bottom: 4px solid #fff; border-radius: 0 0 6px 0; filter: drop-shadow(0 0 2px #000); touch-action: none; }
+.spots .btn { padding: 5px 11px; }
+.pair { display: grid; gap: 0 18px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.own { margin-top: 4px; padding: 0 12px 14px; border-left: 2px solid var(--line); }
 .code { display: flex; align-items: center; gap: 8px; max-width: 520px; margin-top: 6px; padding: 5px 5px 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); font: 14px/1.5 ui-monospace, Consolas, monospace; }
 .code span { flex: 1; overflow-wrap: anywhere; }
 ol { margin: 10px 0 0; padding-left: 22px; }
