@@ -329,6 +329,15 @@ class ConnectPlex(Base):
         self.a.tell_plex()
         self.assertEqual(self.x.on, {"105": "streamer.bb", "107": "streamer.cc"})
 
+    def test_only_remembers_a_real_plex(self):
+        was, web.plex.find = web.plex.find, lambda c: "yes" if c["plex_at"] == "10.0.0.5" and not c["plex"]["url"] else ""
+        try:
+            for ip in ("10.0.0.5", "10.0.0.6"):
+                self.a.meet(ip)
+        finally:
+            web.plex.find = was
+        self.assertEqual(self.c.get()["plex_at"], "10.0.0.5")
+
     def test_when_it_cannot(self):
         self.assertFalse(self.a.tell_plex()["done"])
         self.assertTrue(self.c.get()["plex_stale"])
