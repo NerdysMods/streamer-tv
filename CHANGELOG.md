@@ -11,6 +11,9 @@
 - Better steps for doing it by hand. Pressing Refresh Guide is only enough for channels that are already switched on in Plex. New ones have to be ticked there first, and the old message left that out.
 - When Plex is connected, turn channels off in Streamer TV and not in Plex. Streamer TV switches them back on there otherwise.
 
+**Fixed**
+- Streamer TV could mix up your Plex address with another program that read its channel list. It now checks that it's really Plex.
+
 ## 1.1.0 (December 31, 2026)
 
 **New**
