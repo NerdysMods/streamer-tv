@@ -1,11 +1,11 @@
-"""One password for the dashboard, remembered per browser with a random session cookie."""
+"""One password for the page, remembered per browser with a random session cookie."""
 import hashlib, hmac, secrets, threading, time
 from . import store
 
 ROUNDS = 600_000
 DAY = 86400
 # How long a browser stays signed in. "close" also ends when the browser closes. "always" is 400 days, the longest
-# browsers allow, and starts over whenever the dashboard is used.
+# browsers allow, and starts over whenever the page is used.
 KEEP = {"close": DAY, "day": DAY, "week": 7 * DAY, "month": 30 * DAY, "always": 400 * DAY}
 
 

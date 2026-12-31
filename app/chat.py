@@ -1,5 +1,5 @@
 """Reads live chat from Twitch, Kick and YouTube (no account needed) and draws it as a see-through picture."""
-import io, json, os, re, socket, ssl, tempfile, threading, time
+import io, json, os, re, socket, ssl, tempfile, threading, time, uuid
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from . import sites
@@ -125,9 +125,20 @@ class Room:
         j = sites.web().get("https://kick.com/api/v2/channels/" + slug, timeout=12).json()
         room = j["chatroom"]["id"]
         self._more(["https://7tv.io/v3/emote-sets/global", "https://7tv.io/v3/users/kick/%s" % j["user_id"]])
-        w = websocket.create_connection("wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0&flash=false", timeout=10)
+        room, token = "chatrooms.%s.v2" % room, ""
+        how, where = kick_door()
+        if how == "centrifugo":
+            token = kick_ask("auth/connection", {"client_id": KICK_ME})["token"]
+            w = websocket.create_connection(where, timeout=10, header=["Origin: https://kick.com"])
+        else:
+            w = websocket.create_connection("wss://ws-%s.pusher.com/app/%s?protocol=7&client=js&version=8.4.0&flash=false" % where, timeout=10)
         try:
-            w.send(json.dumps({"event": "pusher:subscribe", "data": {"auth": "", "channel": "chatrooms.%s.v2" % room}}))
+            if token:
+                w.send(json.dumps({"id": 1, "connect": {"token": token, "name": "js"}}))
+                w.recv()
+                w.send(json.dumps({"id": 2, "subscribe": {"channel": room}}))
+            else:
+                w.send(json.dumps({"event": "pusher:subscribe", "data": {"auth": "", "channel": room}}))
             w.settimeout(1)
             last = time.time()
             while not off.is_set():
@@ -138,16 +149,25 @@ class Room:
                     last = time.time()
                 except websocket.WebSocketTimeoutException:
                     if time.time() - last > 100:
+                        if token:  # that server says hello every 25 seconds, so it's gone
+                            return
                         w.send(json.dumps({"event": "pusher:ping", "data": {}}))
                         last = time.time() - 40
                     continue
-                e = json.loads(d)
-                if e.get("event") == "pusher:ping":
-                    w.send(json.dumps({"event": "pusher:pong", "data": {}}))
-                elif e.get("event", "").endswith("ChatMessageEvent"):
-                    m = json.loads(e["data"])
-                    who = m.get("sender") or {}
-                    self.add("kick", who.get("username", ""), kick_parts(m.get("content") or ""), (who.get("identity") or {}).get("color", ""))
+                for line in d.splitlines():
+                    e = json.loads(line)
+                    if not e:
+                        w.send("{}")
+                        continue
+                    e = e.get("push", {}).get("pub", {}).get("data", {}) if token else e
+                    if e.get("event") == "pusher:ping":
+                        w.send(json.dumps({"event": "pusher:pong", "data": {}}))
+                    elif e.get("event") == "pusher:error":
+                        raise ValueError("Kick's chat said no: " + str(e.get("data"))[:120])
+                    elif e.get("event", "").endswith("ChatMessageEvent"):
+                        m = json.loads(e["data"]) if isinstance(e["data"], str) else e["data"]
+                        who = m.get("sender") or {}
+                        self.add("kick", who.get("username", ""), kick_parts(m.get("content") or ""), (who.get("identity") or {}).get("color", ""))
         finally:
             w.close()
 
@@ -182,6 +202,29 @@ class Room:
                 if off.wait(wait / (len(got) + 1)):
                     return
             off.wait(wait / (len(got) + 1))
+
+
+KICK_ME = str(uuid.uuid4())
+
+
+def kick_ask(path, body):
+    r = sites.web().post("https://web.kick.com/api/v1/realtime/" + path, json=body, headers={"Accept": "application/json", "Origin": "https://kick.com", "Referer": "https://kick.com/"}, timeout=10)
+    r.raise_for_status()
+    return r.json()["data"]
+
+
+def kick_door():
+    """Kick has two chat servers and changes their keys now and then, so ask which one to use, like its own page does."""
+    try:
+        for c in kick_ask("connection", {"client": {"id": KICK_ME, "type": "web"}, "capabilities": {"accepted_providers": [{"provider": "pusher"}, {"provider": "centrifugo"}]}})["connections"]:
+            k = c["credentials"]
+            if c["provider"] == "centrifugo" and re.match(r"wss://[\w.-]+\.kick\.com/", k["url"]):
+                return "centrifugo", k["url"]
+            if c["provider"] == "pusher" and re.fullmatch(r"\w+", k["app_key"]) and re.fullmatch(r"\w+", k["cluster"]):
+                return "pusher", (k["cluster"], k["app_key"])
+    except Exception:
+        pass
+    return "pusher", ("us2", "34bf7a0ff419a2a775b9")
 
 
 def twitch_parts(text, emotes):

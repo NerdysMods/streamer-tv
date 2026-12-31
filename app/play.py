@@ -401,13 +401,15 @@ class Session:
                 elif b == b"":
                     return got
                 elif self.lead < .7 and time.time() - started > grace:
-                    ready = []
+                    ready, give_up = [], time.time() + (240 if src.note == "ad" else 60)
                     line = "Ad break. Back in a moment" if src.note == "ad" else "Getting the stream" if not got else "The stream stopped for a moment"
 
                     def back():
                         x = src.get(.1)
                         if x is not None:
                             ready.append(x)
+                        elif time.time() > give_up:  # it's stuck, so start it again
+                            ready.append(b"")
                         return bool(ready)
                     self.still(line, back)
                     if ready[0] == b"":
