@@ -97,6 +97,7 @@ class Guide(Base):
         x.parseString(d)
         self.assertIn("LIVE: Fun &lt;now&gt;", d)
         self.on()
+        self.c.update(offline="screen")
         self.assertNotIn("LIVE", guide.xmltv(self.c, self.w, self.p, "http://h:1").decode())
 
     def test_videos_run_all_day_without_gaps(self):
@@ -174,6 +175,16 @@ class Reruns(Base):
         was, asked = sites.streams, []
         sites.streams = lambda s, r, count=15: asked.append(s) or ([{"id": "a", "site": s, "url": "u", "title": "Old", "secs": 7200}] if s == "twitch" else [])
         try:
+            was2, sites.videos = sites.videos, lambda c, count=40: []
+            self.p.refresh(self.ch)  # the usual setting: no videos on YouTube, so it goes on to old streams
+            self.assertEqual((self.p.now(self.ch)["site"], self.p.now(self.ch)["old"]), ("twitch", True))
+            sites.videos = lambda c, count=40: [{"id": "v", "site": "youtube", "url": "u", "title": "Vid", "secs": 700}]
+            self.p.refresh(self.ch, 0)
+            self.p.d["aa"]["tried"] = 0
+            self.p.refresh(self.ch, 0)
+            self.assertEqual(self.p.now(self.ch)["title"], "Vid")
+            sites.videos = was2
+            asked.clear()
             self.c.update(offline="streams")
             self.p.refresh(self.ch)
             self.assertEqual(asked, ["youtube", "twitch"])
@@ -237,7 +248,7 @@ class SecondChannel(Base):
 class Chat(Base):
     def test_layout_stays_on_the_screen(self):
         self.assertEqual({k: web.chat_look({"x": 90, "y": 80, "w": 40, "h": 50})[k] for k in "xywh"}, {"x": 60, "y": 50, "w": 40, "h": 50})
-        for b in ({"w": 5}, {"size": "big"}, {"from": "x"}, {"back": True}, [], {"delay": -1}):
+        for b in ({"w": 5}, {"size": "big"}, {"from": "x"}, {"back": True}, [], {"nudge": 99}):
             self.assertRaises(web.Bad, web.chat_look, b)
         self.assertEqual(play.box({**store.LOOK, "x": 0, "y": 0, "w": 100, "h": 100}, 1920, 1080), (0, 0, 1920, 1080))
         x, y, w, h = play.box({**store.LOOK, "x": 71.3, "w": 28.7}, 1279, 719)
@@ -246,18 +257,38 @@ class Chat(Base):
     def test_messages(self):
         self.assertEqual([p for p in chat.twitch_parts("\U0001F525 Kappa ok", "25:2-6") if p[1]], [("text", "\U0001F525 "), ("img", "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"), ("text", " ok")])
         self.assertEqual(chat.kick_parts("a [emote:37:KEKW]")[1], ("img", "https://files.kick.com/emotes/37/fullsize"))
+        was = chat.kick_ask
+        try:
+            for c, want in (({"provider": "pusher", "credentials": {"app_key": "ab12", "cluster": "us2"}}, ("pusher", ("us2", "ab12"))),
+                            ({"provider": "centrifugo", "credentials": {"url": "wss://rt.kick.com/c"}}, ("centrifugo", "wss://rt.kick.com/c")),
+                            ({"provider": "centrifugo", "credentials": {"url": "wss://evil.example/c"}}, ("pusher", ("us2", "34bf7a0ff419a2a775b9")))):
+                chat.kick_ask = lambda *a: {"connections": [c]}
+                self.assertEqual(chat.kick_door(), want)
+        finally:
+            chat.kick_ask = was
         self.assertEqual(chat.youtube_message({"liveChatTextMessageRenderer": {"authorName": {"simpleText": "@Ann"}, "message": {"runs": [{"text": "hi"}]}}}), ("Ann", [("text", "hi")], "", False))
 
     def test_drawing(self):
         r = chat.Room()
         for n, t in (("Ann", "hello " * 40), ("Nightbot", "buy"), ("Bo", "!cmd"), ("Cy", "\U0001F525" * 50 + "A" * 400)):
             r.add("twitch", n, [("text", t)])
-        look = {**store.LOOK, "delay": 0}
-        v = chat.View(r, look, 300, 400, 1080)
+        look = store.LOOK
+        v = chat.View(r, look, 300, 400, 1080, lambda: 0)
         self.assertEqual(len(v.frame()), 300 * 400 * 4)
         self.assertTrue(any(v.frame()[3::4]))
         self.assertEqual([m["name"] for m in r.recent(time.time(), 0) if not v.hidden(m)], ["Ann", "Cy"])
-        self.assertFalse(any(chat.View(r, {**look, "delay": 30}, 300, 400, 1080).frame()))  # held back
+        self.assertFalse(any(chat.View(r, {**look, "nudge": 30}, 300, 400, 1080, lambda: 0).frame()))  # held back
+
+    def test_the_playlist_tells_how_old_the_video_is(self):
+        t = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 20))
+        self.assertAlmostEqual(play.age_of("#EXTM3U\n#EXT-X-PROGRAM-DATE-TIME:%s\n#EXTINF:2.000,live\na.ts\n#EXTINF:2.0,\nb.ts\n" % t), 17, delta=1.2)
+        self.assertIsNone(play.age_of("#EXTM3U\n#EXTINF:2,\na.ts"))
+
+    def test_fainter_text(self):
+        r = chat.Room()
+        r.add("twitch", "Ann", [("text", "hello")])
+        top = lambda solid: max(chat.View(r, {**store.LOOK, "back": 0, "solid": solid}, 300, 200, 1080, lambda: 0).frame()[3::4])
+        self.assertEqual((top(100), top(40)), (255, 102))
 
     def test_a_streamer_can_differ(self):
         self.c.update(chat=True)
