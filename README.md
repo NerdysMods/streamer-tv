@@ -13,6 +13,7 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **Settings for each streamer:** picture quality, site order, channel number, phone alerts and more.
 - **When someone is offline**, their channel plays their YouTube videos, or old streams if they have none. You can also have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
 - **It remembers your place.** Videos and old streams play newest first, with anything new next in line, or in random order. Turn the TV off halfway, and it picks up there next time. You can also let it run on a clock, like real TV.
+- **Episodes in parts** play from part 1 on, in order.
 - **Drag your channels** into the order you want them in Plex.
 - **Keeps Plex up to date** once you connect it: new channels are switched on and the order follows by itself.
 - **YouTubers who never stream** work too: their channel plays their videos all day.
@@ -67,5 +68,6 @@ Every update is listed in [What's new](CHANGELOG.md).
 
 - The page needs your password. The channel list, guide and streams don't, because Plex can't sign in, so **don't open this port to the internet**.
 - Connecting Plex gives Streamer TV a key to your Plex account. That key and your ntfy token are kept in the `data` volume, and the page never shows them. **Disconnect** removes the key here, and Plex lists it under Authorized Devices, where you can take it back.
+- To show whole thumbnails, Plex loads them through [wsrv.nl](https://wsrv.nl), a free picture site. It sees which thumbnails your server asks for, and nothing about your Plex account. **Show whole thumbnails in Plex** in Settings turns it off.
 
 It's built on [Streamlink](https://streamlink.github.io), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org).

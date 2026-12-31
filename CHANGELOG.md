@@ -5,6 +5,10 @@
 **New**
 - **Connect Plex.** Press the button and approve it on Plex's own page, once. From then on Streamer TV switches on new channels in Plex, updates the order when you move them, and keeps the guide fresh. No token to copy.
 - **Update Plex now** in Settings and on the Add to Plex page, for when you want to be sure.
+- **Thumbnails in Plex.** Each video, old stream and live stream has its own picture instead of the streamer's face. Plex cuts off the sides of wide pictures, so they're fitted into a poster with a matching color by [wsrv.nl](https://wsrv.nl), a free picture site. You can switch that off in Settings. The top of the guide on a TV stays empty, because Plex doesn't take a background picture from guides like this one.
+- **Channels start much faster.** YouTube takes 8 to 14 seconds to let a video start, so Streamer TV now asks ahead of time for the first video of every channel. It also loads videos in small pieces, which YouTube sends right away. On our test server the wait went from 9 to 25 seconds down to 1 to 4, plus a few for Plex itself. After a restart it takes a few minutes until every channel is ready.
+- **Episodes in parts play in order.** If an episode is split into "Part 1", "Part 2" and so on, it starts with part 1 and plays through before anything newer comes on. If part 1 is older than the newest videos, it looks further back for it. You can switch this off in Settings, or for a single streamer.
+- Live channels have a dot in the guide: **● LIVE:**. It's a plain dot because some TVs, like Roku, leave emojis out. If a streamer already typed LIVE in front of their title, it isn't said twice.
 - A note on the front page when Plex doesn't know about your latest changes yet, with a button to fix it.
 
 **Changed**
@@ -12,6 +16,9 @@
 - When Plex is connected, turn channels off in Streamer TV and not in Plex. Streamer TV switches them back on there otherwise.
 
 **Fixed**
+- Streamers' pictures were missing in Plex on TVs. Plex won't load pictures from your home network there, so it now gets them straight from YouTube, Twitch and Kick.
+- Some videos took half a minute to start or didn't start at all, because YouTube turned them away in the first seconds and everything began again.
+- Some YouTube live streams were only called "Live" in the guide.
 - Streamer TV could mix up your Plex address with another program that read its channel list. It now checks that it's really Plex.
 
 ## 1.1.0 (December 31, 2026)
