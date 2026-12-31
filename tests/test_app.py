@@ -1,7 +1,7 @@
 import os, sys, tempfile, time, unittest
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
-from app import guide, play, plans, sites, store, ts, watch, web  # noqa: E402
+from app import chat, guide, play, plans, sites, store, ts, watch, web  # noqa: E402
 
 UC = "UC" + "a" * 22
 
@@ -33,7 +33,8 @@ class Links(unittest.TestCase):
         for text, want in (("https://www.twitch.tv/xQc?a=1", ("twitch", "xqc")), ("kick.com/Some-One/videos", ("kick", "some-one")), ("https://youtube.com/@Lofi.Girl/live", ("youtube", "@Lofi.Girl")),
                            ("https://www.youtube.com/watch?t=5&v=4t4AQ15yj1M", ("youtube", "video:4t4AQ15yj1M")), ("youtu.be/4t4AQ15yj1M", ("youtube", "video:4t4AQ15yj1M")), ("youtube.com/channel/" + UC, ("youtube", UC)), ("@paula", (None, "paula"))):
             self.assertEqual(sites.read_link(text), want)
-        for text in ("https://example.com/x", "two words", "https://www.youtube.com/", "twitch.tv/"):
+        self.assertEqual(sites.read_link(" kill tony "), (None, "kill tony"))
+        for text in ("https://example.com/x", "a", "https://www.youtube.com/", "twitch.tv/"):
             self.assertRaises(ValueError, sites.read_link, text)
 
 
@@ -99,9 +100,9 @@ class Guide(Base):
         self.assertNotIn("LIVE", guide.xmltv(self.c, self.w, self.p, "http://h:1").decode())
 
     def test_videos_run_all_day_without_gaps(self):
-        old, sites.videos = sites.videos, lambda c, count=40: [{"id": "v%d" % i, "title": "T%d" % i, "secs": 3000 + i} for i in range(7)]
+        old, sites.videos = sites.videos, lambda c, count=40: [{"id": "v%d" % i, "site": "youtube", "url": "u%d" % i, "title": "T%d" % i, "secs": 3000 + i} for i in range(7)]
         try:
-            self.c.update(offline="videos")
+            self.c.update(offline="videos", resume=False)
             self.p.refresh(self.ch)
             l = self.p.items(self.ch)
             self.assertGreater(l[-1]["start"] - l[0]["start"], 24 * 3600)
@@ -142,6 +143,136 @@ class Saving(Base):
         self.assertEqual(self.c.d["ntfy"]["token"], "SECRET")
         self.a.save_settings({"ntfy": {"url": "http://192.0.2.1/y", "token": ""}})
         self.assertEqual(self.c.d["ntfy"]["token"], "SECRET")
+
+
+class Finding(Base):
+    def setUp(self):
+        super().setUp()
+        self.a = web.App(self.c, self.w, self.p, self.pl, None)
+        x = lambda s, i, n, v, f: {"site": s, "id": i, "name": n, "image": "", "handle": "", "verified": v, "fans": f, "live": None}
+        self.was = sites.youtube_search, sites.twitch_search, sites.kick_search
+        sites.youtube_search = lambda t: [x("youtube", "1", "Kill Tony Clips", False, 90000), x("youtube", "2", "Kill Tony", True, 2000000), x("youtube", "3", "Cooking", True, 9000000)]
+        sites.twitch_search = lambda t: [x("twitch", "killtony", "KillTony", False, 3)]
+        sites.kick_search = lambda t: 1 / 0
+
+    def tearDown(self):
+        super().tearDown()
+        sites.youtube_search, sites.twitch_search, sites.kick_search = self.was
+
+    def test_the_real_one_comes_first(self):
+        r = self.a.find("kill tony")
+        self.assertEqual([x["id"] for x in r["found"]["youtube"]], ["2", "1"])
+        self.assertEqual(r["pick"], {"youtube": "2"})  # an empty account with the same name isn't picked
+        self.assertEqual(r["failed"], ["Kick"])
+
+    def test_counts(self):
+        self.assertEqual([sites.count(t) for t in ("2.41M subscribers", "1,234 subscribers", "88K subscribers", "", "@x", None)], [2410000, 1234, 88000, 0, 0, 0])
+
+
+class Reruns(Base):
+    def test_old_streams_from_the_first_site_that_has_any(self):
+        was, asked = sites.streams, []
+        sites.streams = lambda s, r, count=15: asked.append(s) or ([{"id": "a", "site": s, "url": "u", "title": "Old", "secs": 7200}] if s == "twitch" else [])
+        try:
+            self.c.update(offline="streams")
+            self.p.refresh(self.ch)
+            self.assertEqual(asked, ["youtube", "twitch"])
+            self.assertEqual(self.p.now(self.ch)["site"], "twitch")
+            self.assertIn("An old stream by", guide.xmltv(self.c, self.w, self.p, "http://h:1").decode())
+            self.c.update(offline="screen")
+            self.assertEqual(self.p.items(self.ch), [])
+        finally:
+            sites.streams = was
+
+
+class Queue(Base):
+    def test_picks_up_and_puts_new_ones_next(self):
+        was, l = sites.videos, [{"id": "v%d" % i, "site": "youtube", "url": "u%d" % i, "title": "T%d" % i, "secs": 1000} for i in (3, 2, 1)]
+        sites.videos = lambda c, count=40: list(l)
+        try:
+            self.c.update(offline="videos")
+            p = self.p
+            now = p.now(self.ch)
+            self.assertEqual((now["id"], round(time.time() - now["start"])), ("v3", 0))  # newest first
+            p.mark(self.ch, now, 400)
+            self.assertEqual([i["id"] for i in p.items(self.ch)][:3], ["v3", "v2", "v1"])  # someone is watching: the guide runs on
+            p.mark(self.ch, now, 432, True)
+            g = p.items(self.ch)
+            self.assertEqual((len(g), g[0]["waits"]), (1, 432))
+            self.assertIn("Picks up where you stopped, at 0:07:12.", guide.xmltv(self.c, self.w, p, "http://h:1").decode())
+            l.insert(0, {"id": "v4", "site": "youtube", "url": "u4", "title": "T4", "secs": 1000})  # an upload while the TV was off
+            p = plans.Plans(self.c)  # and a restart
+            p.refresh(self.ch, 0)
+            now = p.now(self.ch)
+            self.assertEqual((now["id"], round(time.time() - now["start"])), ("v3", 432))  # first finish that one
+            self.assertEqual(p.after(self.ch, now)["id"], "v4")
+            p.finish(self.ch, now)
+            order = []
+            for _ in range(4):
+                n = p.now(self.ch)
+                order.append(n["id"])
+                p.finish(self.ch, n)
+            self.assertEqual(order, ["v4", "v2", "v1", "v4"])  # then the rest, then from the top
+        finally:
+            sites.videos = was
+
+
+class SecondChannel(Base):
+    def test_plays_another_channel(self):
+        was, asked = sites.videos, []
+        sites.videos = lambda c, count=40: asked.append(c) or [{"id": "h", "site": "youtube", "url": "u", "title": "Best of", "secs": 900}]
+        try:
+            a = web.App(self.c, self.w, self.p, self.pl, None)
+            self.w.check_now = lambda *x, **k: None
+            self.assertRaises(web.Bad, a.save_channel, {"id": "aa", "offline": "extra"})
+            ch = {**self.ch, "offline": "extra", "extra": "UC" + "z" * 22, "extra_name": "Paula Clips"}
+            self.c.update(channels=[ch])
+            self.p.refresh(ch)
+            self.assertEqual(asked, ["UC" + "z" * 22])
+            self.assertIn("From Paula Clips on YouTube.", guide.xmltv(self.c, self.w, self.p, "http://h:1").decode())
+        finally:
+            sites.videos = was
+
+
+class Chat(Base):
+    def test_layout_stays_on_the_screen(self):
+        self.assertEqual({k: web.chat_look({"x": 90, "y": 80, "w": 40, "h": 50})[k] for k in "xywh"}, {"x": 60, "y": 50, "w": 40, "h": 50})
+        for b in ({"w": 5}, {"size": "big"}, {"from": "x"}, {"back": True}, [], {"delay": -1}):
+            self.assertRaises(web.Bad, web.chat_look, b)
+        self.assertEqual(play.box({**store.LOOK, "x": 0, "y": 0, "w": 100, "h": 100}, 1920, 1080), (0, 0, 1920, 1080))
+        x, y, w, h = play.box({**store.LOOK, "x": 71.3, "w": 28.7}, 1279, 719)
+        self.assertTrue(x + w <= 1279 and y + h <= 719 and not (x | y | w | h) % 2)
+
+    def test_messages(self):
+        self.assertEqual([p for p in chat.twitch_parts("\U0001F525 Kappa ok", "25:2-6") if p[1]], [("text", "\U0001F525 "), ("img", "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"), ("text", " ok")])
+        self.assertEqual(chat.kick_parts("a [emote:37:KEKW]")[1], ("img", "https://files.kick.com/emotes/37/fullsize"))
+        self.assertEqual(chat.youtube_message({"liveChatTextMessageRenderer": {"authorName": {"simpleText": "@Ann"}, "message": {"runs": [{"text": "hi"}]}}}), ("Ann", [("text", "hi")], "", False))
+
+    def test_drawing(self):
+        r = chat.Room()
+        for n, t in (("Ann", "hello " * 40), ("Nightbot", "buy"), ("Bo", "!cmd"), ("Cy", "\U0001F525" * 50 + "A" * 400)):
+            r.add("twitch", n, [("text", t)])
+        look = {**store.LOOK, "delay": 0}
+        v = chat.View(r, look, 300, 400, 1080)
+        self.assertEqual(len(v.frame()), 300 * 400 * 4)
+        self.assertTrue(any(v.frame()[3::4]))
+        self.assertEqual([m["name"] for m in r.recent(time.time(), 0) if not v.hidden(m)], ["Ann", "Cy"])
+        self.assertFalse(any(chat.View(r, {**look, "delay": 30}, 300, 400, 1080).frame()))  # held back
+
+    def test_a_streamer_can_differ(self):
+        self.c.update(chat=True)
+        self.w._set(self.ch, "twitch", sites.live("Hi", 1))
+        s = play.Session(self.pl, self.ch, None)
+        self.assertEqual(s.look(), {**store.LOOK, "chat": True, "mark": ""})
+        self.c.update(channels=[{**self.ch, "look": {**store.LOOK, "x": 1}}])
+        s.asked = 0
+        self.assertEqual(s.look()["x"], 1)
+        self.c.update(channels=[{**self.ch, "chat": False}])
+        s.asked = 0
+        self.assertIsNone(s.look())
+        self.c.update(channels=[{**self.ch, "chat": False, "mark": True}])
+        s.asked, s.site = 0, "twitch"
+        self.assertEqual((s.look()["chat"], s.look()["mark"]), (False, "twitch"))
 
 
 class Clock(unittest.TestCase):
