@@ -1,0 +1,404 @@
+"""The web server: what Plex talks to, and the page where you add streamers."""
+import json, os, re, secrets, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from . import __version__, auth, guide, play, plex, screens, sites, store, watch
+
+HERE = os.path.join(os.path.dirname(__file__), "static")
+TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+CSP = "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+
+
+class Bad(Exception):
+    def __init__(self, text, status=400):
+        super().__init__(text)
+        self.status = status
+
+
+def address(v, what):
+    v = str(v or "").strip().rstrip("/")[:300]
+    if v and not re.match(r"https?://", v):
+        v = "http://" + v
+    if v and not re.fullmatch(r"https?://[\w.\-\[\]:]+(/[\w.\-/~%]*)?", v):
+        raise Bad("That %s doesn't look right" % what)
+    return v
+
+
+def site_order(v):
+    if not isinstance(v, list) or any(x not in store.SITES for x in v) or len(set(v)) != len(v):
+        raise Bad("That site order doesn't look right")
+    return v
+
+
+class App:
+    def __init__(self, config, live, plans, player, sessions):
+        self.config, self.watch, self.plans, self.player, self.sessions = config, live, plans, player, sessions
+        self.files = {n: (open(os.path.join(HERE, n), "rb").read(), TYPES[n.rsplit(".", 1)[-1]]) for n in os.listdir(HERE) if n.rsplit(".", 1)[-1] in TYPES}
+        self.seen_plex = 0
+
+    def data(self):
+        c, chans = self.config.get(), []
+        for x in sorted(c["channels"], key=lambda x: x["num"]):
+            now = [s for s in guide.shows(self.config, self.watch, self.plans, x) if s[0] <= time.time() < s[1]] if x["on"] else []
+            on = self.watch.state(x["id"])
+            order = self.config.usual(x, "order")
+            chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
+                          "now": now[0][2] if now else "", "problems": self.watch.problems(x["id"])})
+        return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent,
+                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "max": c["max"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
+                             "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
+
+    def find(self, text):
+        """What was pasted, plus channels with the same name on the other sites."""
+        try:
+            site, ref = sites.read_link(str(text or "")[:300])
+        except ValueError as e:
+            raise Bad(str(e)) from None
+
+        def ask(s, r):
+            try:
+                return sites.look(s, r)
+            except sites.NotFound:
+                return None
+            except Exception as e:
+                print("find:", s, r, repr(e)[:200], flush=True)
+                return {"site": s, "err": "%s didn't answer. Try again in a minute" % store.NAMES[s]}
+        found = []
+        if site:
+            first = ask(site, ref)
+            if not first:
+                raise Bad("There's no such channel on " + store.NAMES[site])
+            if first.get("err"):
+                raise Bad(first["err"])
+            found = [first]
+            name = first["handle"].lstrip("@") if site == "youtube" else first["id"]
+        else:
+            name = ref
+        if name:
+            rest = [(s, "@" + name if s == "youtube" else name.lower()) for s in store.SITES if s != site and (s == "youtube" or re.fullmatch(r"[\w-]{2,40}", name))]
+            with ThreadPoolExecutor(3) as pool:
+                found += [x for x in pool.map(lambda a: ask(*a), rest) if x]
+        if not any("id" in x for x in found):
+            raise Bad("Nobody with that name on Twitch, Kick or YouTube. Try pasting a link instead")
+        return {"found": found, "sure": site or ""}
+
+    def save_channel(self, b):
+        c = self.config.get()
+        old = next((x for x in c["channels"] if x["id"] == b.get("id")), None)
+        if b.get("id") and not old:
+            raise Bad("That streamer isn't in the list anymore")
+        if not old and len(c["channels"]) >= 200:
+            raise Bad("That's a lot of streamers. 200 is the most")
+        n = {**store.CHANNEL, **(old or {"id": secrets.token_hex(4)})}
+        for k in store.CHANNEL:
+            if k in b and k != "id":
+                n[k] = b[k]
+        n["name"] = re.sub(r"\s+", " ", str(n["name"])).strip()[:60]
+        if not n["name"]:
+            raise Bad("Give it a name")
+        for k, want in (("youtube", r"(UC[\w-]{22})?"), ("handle", r"(@[^\s/<>\"]{1,60})?"), ("twitch", r"\w{0,40}"), ("kick", r"[\w-]{0,40}"), ("image", r"(https://[^\s\"<>]{1,500})?")):
+            if not isinstance(n[k], str) or not re.fullmatch(want, n[k]):
+                raise Bad("That %s doesn't look right" % ("picture" if k == "image" else store.NAMES.get(k, "YouTube") + " channel"))
+        if not (n["youtube"] or n["twitch"] or n["kick"]):
+            raise Bad("Pick at least one site")
+        used = {x["num"] for x in c["channels"] if x["id"] != n["id"]}
+        if not n["num"]:
+            n["num"] = next(i for i in range(101, 9999) if i not in used)
+        if not isinstance(n["num"], int) or not 1 <= n["num"] <= 9999:
+            raise Bad("The channel number has to be from 1 to 9999")
+        if n["num"] in used:
+            raise Bad("Channel %d is already taken" % n["num"])
+        if n["order"] is not None:
+            site_order(n["order"])
+        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "screen", "videos"):
+            raise Bad("That setting doesn't look right")
+        n["notify"], n["on"] = bool(n["notify"]), bool(n["on"])
+        c["channels"] = [n if x["id"] == n["id"] else x for x in c["channels"]] + ([] if old else [n])
+        self.config.update(channels=c["channels"])
+        threading.Thread(target=self._after, args=(n,), daemon=True).start()
+        return n["id"]
+
+    def _after(self, n):
+        self.watch.check_now(n["id"], age=0 if not self.watch.known(n["id"]) else 15)
+        if self.plans.wanted(n):
+            self.plans.refresh(n)
+        screens.picture(n["image"])
+        self.watch.changed.set()
+
+    def save_settings(self, b):
+        c, new = self.config.get(), {}
+        if "order" in b:
+            new["order"] = site_order(b["order"])
+            if len(new["order"]) != len(store.SITES):
+                raise Bad("That site order doesn't look right")
+        if "quality" in b:
+            if b["quality"] not in store.QUALITY:
+                raise Bad("Pick a quality from the list")
+            new["quality"] = b["quality"]
+        if "offline" in b:
+            if b["offline"] not in ("screen", "videos"):
+                raise Bad("Pick one of the two")
+            new["offline"] = b["offline"]
+        if "sponsors" in b:
+            new["sponsors"] = b["sponsors"] is True
+        if "max" in b:
+            if not isinstance(b["max"], int) or not 1 <= b["max"] <= 20:
+                raise Bad("Pick a number from 1 to 20")
+            new["max"] = b["max"]
+        for k in ("plex", "ntfy"):
+            if isinstance(b.get(k), dict):
+                v = {**c[k], "url": address(b[k].get("url", c[k]["url"]), "Plex address" if k == "plex" else "ntfy address")}
+                if b[k].get("token"):
+                    v["token"] = str(b[k]["token"]).strip()[:200]
+                if b[k].get("forget") or not v["url"]:
+                    v["token"] = ""
+                if k == "ntfy":
+                    v["on"] = bool(b[k].get("on", v["on"])) and bool(v["url"])
+                elif v["token"]:
+                    try:
+                        plex.ask({**c, "plex": v}, "GET", "/livetv/dvrs")
+                    except ValueError as e:
+                        raise Bad(str(e)) from None
+                new[k] = v
+        self.config.update(**new)
+        self.watch.changed.set()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version, sys_version = "StreamerTV", ""
+    timeout = 60
+
+    @property
+    def app(self):
+        return self.server.app
+
+    def log_message(self, *a):
+        pass
+
+    def base(self):
+        h = self.headers.get("Host", "")
+        return "http://" + (h if re.fullmatch(r"[\w.\-\[\]:]+", h) else "%s:%d" % self.connection.getsockname()[:2])
+
+    def token(self):
+        try:
+            m = SimpleCookie(self.headers.get("Cookie", "")).get("stv")
+            return m.value if m else ""
+        except Exception:
+            return ""
+
+    def signed_in(self):
+        return self.app.sessions.ok(self.token())
+
+    def reply(self, status, body, ctype="application/json", extra=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        for k, v in (("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store" if ctype == "application/json" else "no-cache"),
+                     ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", CSP), *extra):
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def cookie(self, value, age):
+        safe = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
+        return [("Set-Cookie", "stv=%s; Path=/%s; HttpOnly; SameSite=Lax%s" % (value, "" if age is None else "; Max-Age=%d" % age, safe))]
+
+    def renewed(self):
+        t = self.token()
+        return self.cookie(t, self.app.sessions.age("always")) if self.app.sessions.renew(t) else ()
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        p, a = urlsplit(self.path).path, self.app
+        try:
+            if p == "/healthz":
+                return self.reply(200, {"ok": True})
+            if p in ("/", "/index.html"):
+                return self.reply(200, *a.files["index.html"])
+            if p.startswith("/static/") and p[8:] in a.files:
+                return self.reply(200, *a.files[p[8:]])
+            # For Plex. These are open, because Plex can't sign in
+            if p == "/discover.json":
+                a.seen_plex = time.time()
+                b = self.base()
+                return self.reply(200, {"FriendlyName": "Streamer TV", "Manufacturer": "Silicondust", "ModelNumber": "HDTC-2US", "FirmwareName": "hdhomeruntc_atsc", "FirmwareVersion": "20150826", "DeviceID": a.config.d["device"],
+                                        "DeviceAuth": "", "TunerCount": a.config.d["max"], "BaseURL": b, "LineupURL": b + "/lineup.json"})
+            if p == "/lineup_status.json":
+                return self.reply(200, {"ScanInProgress": 0, "ScanPossible": 1, "Source": "Cable", "SourceList": ["Cable"]})
+            if p == "/lineup.json":
+                a.seen_plex = time.time()
+                return self.reply(200, guide.lineup(a.config, self.base()))
+            if p == "/device.xml":
+                return self.reply(200, ('<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><URLBase>%s</URLBase><specVersion><major>1</major><minor>0</minor></specVersion><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>'
+                                        '<friendlyName>Streamer TV</friendlyName><manufacturer>Silicondust</manufacturer><modelName>HDTC-2US</modelName><modelNumber>HDTC-2US</modelNumber><serialNumber>%s</serialNumber><UDN>uuid:%s</UDN></device></root>' % (self.base(), a.config.d["device"], a.config.d["device"])).encode(), "application/xml")
+            if p == "/guide.xml":
+                return self.reply(200, guide.xmltv(a.config, a.watch, a.plans, self.base()), "application/xml")
+            m = re.fullmatch(r"/img/(\w+)\.jpg", p)
+            if m:
+                c = a.config.channel(m.group(1))
+                b = c and screens.picture(c["image"])
+                return self.reply(200, b, "image/jpeg") if b else self.reply(404, {"error": "No picture"})
+            m = re.fullmatch(r"/watch/(\w+)", p)
+            if m:
+                return self.stream(m.group(1))
+            if p == "/api/state":
+                return self.reply(200, {"setup": bool(a.config.d["password"]), "in": self.signed_in()}, extra=self.renewed())
+            if p.startswith("/api/"):
+                if not self.signed_in():
+                    return self.reply(401, {"error": "Please sign in"})
+                if p == "/api/data":
+                    return self.reply(200, a.data(), extra=self.renewed())
+                if p == "/api/devices":
+                    return self.reply(200, {"count": a.sessions.count(), **a.sessions.get(self.token())})
+            return self.reply(404, {"error": "Not found"})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+        except Exception as e:
+            print("web:", p, repr(e)[:300], flush=True)
+            self.close_connection = True
+            try:
+                self.reply(500, {"error": "Something went wrong (%s)" % type(e).__name__})
+            except OSError:
+                pass
+
+    def stream(self, cid):
+        a, c = self.app, self.app.config.channel(cid)
+        if not c or not c["on"]:
+            return self.reply(404, {"error": "No such channel"})
+        self.close_connection = True
+        go = self.command != "HEAD"
+        s = a.player.open(c, self.wfile.write, self.client_address[0]) if go else None
+        if go and not s:
+            return self.reply(503, {"error": "All streams are in use"}, extra=[("X-HDHomeRun-Error", "805 All Tuners In Use")])
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if go:
+                self.wfile.flush()
+                self.connection.settimeout(45)  # Plex pauses reading for a while sometimes
+                print("start:", c["name"], "for", self.client_address[0], flush=True)
+                s.run()
+        except (play.Gone, OSError):
+            pass
+        finally:
+            if s:
+                a.player.close(s)
+                print("stop:", c["name"], "after %d s" % (time.time() - s.t0), flush=True)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 200_000:
+            self.close_connection = True
+            raise Bad("That's too much", 413)
+        try:
+            b = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            raise Bad("That request didn't make sense") from None
+        if not isinstance(b, dict):
+            raise Bad("That request didn't make sense")
+        return b
+
+    @staticmethod
+    def new_password(v):
+        if not isinstance(v, str) or len(v) < 8:
+            raise Bad("Use at least 8 characters")
+        if len(v) > 200:
+            raise Bad("That's too long")
+        return v
+
+    def do_POST(self):
+        p, a, ip = urlsplit(self.path).path, self.app, self.client_address[0]
+        try:
+            b = {} if p == "/lineup.post" else self.body()
+            if p == "/lineup.post":  # Plex presses "scan" here, and there's nothing to scan
+                self.close_connection = True
+                return self.reply(200, {})
+            if self.headers.get("X-Dash") != "1":  # other websites can't add this header, so they can't press our buttons
+                raise Bad("That request didn't come from this page", 403)
+            if p == "/api/setup":
+                if a.config.d["password"]:
+                    raise Bad("There's already a password", 403)
+                a.config.update(password=auth.make_hash(self.new_password(b.get("password"))))
+                return self.reply(200, {"ok": True}, extra=self.cookie(*a.sessions.new(b.get("keep"))))
+            if p == "/api/login":
+                if a.sessions.locked(ip):
+                    raise Bad("Too many tries. Wait five minutes and try again", 429)
+                if not auth.check_hash(str(b.get("password", ""))[:200], a.config.d["password"]):
+                    a.sessions.failed(ip)
+                    raise Bad("That password isn't right", 401)
+                return self.reply(200, {"ok": True}, extra=self.cookie(*a.sessions.new(b.get("keep"))))
+            if not self.signed_in():
+                raise Bad("Please sign in", 401)
+            if p == "/api/logout":
+                a.sessions.drop(None if b.get("all") is True else self.token())
+                return self.reply(200, {"ok": True}, extra=self.cookie("", 0))
+            if p == "/api/password":
+                if not auth.check_hash(str(b.get("old", ""))[:200], a.config.d["password"]):
+                    raise Bad("Your current password isn't right")
+                a.config.update(password=auth.make_hash(self.new_password(b.get("password"))))
+                keep = (a.sessions.get(self.token()) or {}).get("keep")
+                a.sessions.drop()
+                return self.reply(200, {"ok": True}, extra=self.cookie(*a.sessions.new(keep)))
+            if p == "/api/find":
+                return self.reply(200, a.find(b.get("text")))
+            if p == "/api/channel":
+                return self.reply(200, {"id": a.save_channel(b)})
+            if p == "/api/remove":
+                a.config.update(channels=[c for c in a.config.get()["channels"] if c["id"] != b.get("id")])
+                a.watch.changed.set()
+                return self.reply(200, {"ok": True})
+            if p == "/api/settings":
+                a.save_settings(b)
+                return self.reply(200, {"ok": True})
+            if p == "/api/stop":
+                a.player.stop(str(b.get("id")))
+                return self.reply(200, {"ok": True})
+            if p == "/api/ntfy/test":
+                c = a.config.get()
+                if not c["ntfy"]["url"]:
+                    raise Bad("Save an ntfy address first")
+                try:
+                    watch.send(c, "Test from Streamer TV", "Alerts are working. This is only a test.")
+                except ValueError as e:
+                    raise Bad(str(e)) from None
+                except Exception:
+                    raise Bad("Can't reach ntfy at that address") from None
+                return self.reply(200, {"ok": True})
+            if p == "/api/plex/reload":
+                c = a.config.get()
+                if not c["plex"]["token"]:
+                    raise Bad("Save your Plex address and token first")
+                try:
+                    if not plex.reload_guide(c):
+                        raise Bad("Plex works, but this tuner isn't added in Plex yet")
+                except ValueError as e:
+                    raise Bad(str(e)) from None
+                return self.reply(200, {"ok": True})
+            return self.reply(404, {"error": "Not found"})
+        except Bad as e:
+            self.reply(e.status, {"error": str(e)})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+        except Exception as e:
+            print("web:", p, repr(e)[:300], flush=True)
+            self.reply(500, {"error": "Something went wrong (%s)" % type(e).__name__})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+
+def serve(app, port):
+    s = Server(("", port), Handler)
+    s.app = app
+    return s
