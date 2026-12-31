@@ -52,7 +52,7 @@ class App:
     def __init__(self, config, live, plans, player, sessions):
         self.config, self.watch, self.plans, self.player, self.sessions = config, live, plans, player, sessions
         self.files = {n: (open(os.path.join(HERE, n), "rb").read(), TYPES[n.rsplit(".", 1)[-1]]) for n in os.listdir(HERE) if n.rsplit(".", 1)[-1] in TYPES}
-        self.seen_plex = 0
+        self.seen_plex, self.pin, self.soon = 0, None, None
 
     def data(self):
         c, chans = self.config.get(), []
@@ -63,8 +63,8 @@ class App:
             mine = self.plans.items(x) if x["on"] and self.plans.wanted(x) else []
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
                           "now": now[0][2] if now else "", "waits": next((i["waits"] for i in mine if "waits" in i), None), "old": bool(mine and mine[0].get("old")), "problems": self.watch.problems(x["id"])})
-        return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent,
-                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "resume": c["resume"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
+        return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent, "stale": c["plex_stale"],
+                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "resume": c["resume"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": plex.base(c), "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
 
     def find(self, text):
@@ -152,6 +152,8 @@ class App:
         n["slot"] = n["slot"] or n["id"]
         c["channels"] = [n if x["id"] == n["id"] else x for x in c["channels"]] + ([] if old else [n])
         self.config.update(channels=c["channels"])
+        if not old or any(old[k] != n[k] for k in ("num", "on", "name", "image")):
+            self.tell_plex_soon()
         threading.Thread(target=self._after, args=(n,), daemon=True).start()
         return n["id"]
 
@@ -163,13 +165,56 @@ class App:
                 raise Bad("The list changed in the meantime. Try again")
             places = sorted((x["num"], x["slot"]) for x in l.values())
             self.config.update(channels=[{**l[i], "num": n, "slot": s} for i, (n, s) in zip(ids, places)])
-        c, done = self.config.get(), False
-        if c["plex"]["token"]:
-            try:
-                done = plex.reload_guide(c)
-            except Exception as e:
-                print("plex:", str(e)[:200], flush=True)
-        return {"done": done, "link": "" if done else plex.find(c)}
+        return self.tell_plex()
+
+    def tell_plex(self):
+        """Channels were added, moved or removed. Update Plex right away if it's connected, or remember that it has to be done."""
+        self.config.update(plex_stale=True)
+        c = self.config.get()
+        if not c["plex"]["token"]:
+            return {"done": False, "link": plex.find(c)}
+        self.watch.push()
+        sent = self.watch.sent or {"ok": False, "err": "Connect Plex again"}
+        return {"done": sent["ok"], "err": sent["err"], "link": ""}
+
+    def tell_plex_soon(self):
+        """The same, a few seconds after the last change."""
+        self.config.update(plex_stale=True)
+        if self.soon:
+            self.soon.cancel()
+        self.soon = threading.Timer(4, self.tell_plex)
+        self.soon.daemon = True
+        self.soon.start()
+
+    def plex_connect(self, b):
+        c = self.config.get()
+        c["plex"]["url"] = address(b.get("url"), "Plex address") or plex.base(c)
+        if not c["plex"]["url"]:
+            raise Bad("Type your Plex address first, like http://192.168.1.20:32400")
+        if not plex.find({**c, "plex_at": ""}):
+            raise Bad("Can't find Plex at %s" % c["plex"]["url"])
+        try:
+            pin, code, url = plex.start(c)
+        except ValueError as e:
+            raise Bad(str(e)) from None
+        self.pin = (pin, code, c["plex"]["url"])
+        return {"url": url}
+
+    def plex_check(self):
+        if not self.pin:
+            raise Bad("Press Connect Plex again")
+        c, (pin, code, url) = self.config.get(), self.pin
+        try:
+            token = plex.claimed(c, pin, code)
+            if not token:
+                return {"state": "waiting"}
+            self.pin, c["plex"] = None, {"url": url, "token": token}
+            plex.ask(c, "GET", "/livetv/dvrs")
+        except ValueError as e:
+            self.pin = None
+            raise Bad(str(e)) from None
+        self.config.update(plex=c["plex"])
+        return {"state": "done", **self.tell_plex()}
 
     def _after(self, n):
         self.watch.check_now(n["id"], age=0 if not self.watch.known(n["id"]) else 15)
@@ -418,10 +463,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, a.find(b.get("text")))
             if p == "/api/channel":
                 return self.reply(200, {"id": a.save_channel(b)})
+            if p == "/api/plex/connect":
+                return self.reply(200, a.plex_connect(b))
+            if p == "/api/plex/check":
+                return self.reply(200, a.plex_check())
+            if p == "/api/plex/did":
+                a.config.update(plex_stale=False)
+                return self.reply(200, {"ok": True})
             if p == "/api/arrange":
                 return self.reply(200, a.arrange(b.get("ids")))
             if p == "/api/remove":
                 a.config.update(channels=[c for c in a.config.get()["channels"] if c["id"] != b.get("id")])
+                a.tell_plex_soon()
                 a.watch.changed.set()
                 return self.reply(200, {"ok": True})
             if p == "/api/settings":
@@ -442,15 +495,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise Bad("Can't reach ntfy at that address") from None
                 return self.reply(200, {"ok": True})
             if p == "/api/plex/reload":
-                c = a.config.get()
-                if not c["plex"]["token"]:
-                    raise Bad("Save your Plex address and token first")
-                try:
-                    if not plex.reload_guide(c):
-                        raise Bad("Plex works, but this tuner isn't added in Plex yet")
-                except ValueError as e:
-                    raise Bad(str(e)) from None
-                return self.reply(200, {"ok": True})
+                if not a.config.d["plex"]["token"]:
+                    raise Bad("Connect Plex first")
+                r = a.tell_plex()
+                if not r["done"]:
+                    raise Bad(r["err"] or "That didn't work")
+                return self.reply(200, r)
             return self.reply(404, {"error": "Not found"})
         except Bad as e:
             self.reply(e.status, {"error": str(e)})

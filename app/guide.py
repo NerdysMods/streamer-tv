@@ -15,6 +15,11 @@ def lineup(config, base):
             for c in sorted(config.get()["channels"], key=lambda c: c["num"]) if c["on"]]
 
 
+def places(config):
+    """{channel number: its id in the guide}"""
+    return {c["num"]: "streamer." + (c.get("slot") or c["id"]) for c in sorted(config.get()["channels"], key=lambda c: c["num"]) if c["on"]}
+
+
 def _t(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y%m%d%H%M%S +0000")
 

@@ -1,7 +1,7 @@
 """Keeps track of who is live, tells Plex and sends phone alerts."""
 import json, re, threading, time
 from concurrent.futures import ThreadPoolExecutor
-from . import plex, sites, store
+from . import guide, plex, sites, store
 
 EVERY = {"twitch": 60, "kick": 60, "youtube": 150}
 BACK = 600  # someone who drops out and returns within ten minutes isn't "live again"
@@ -139,7 +139,10 @@ class Watch:
         if c["plex"]["token"] and c["plex"]["url"]:
             self.last_push = time.time()
             try:
-                self.sent = {"ok": plex.reload_guide(c), "at": time.time(), "err": ""}
+                ok = plex.sync(c, guide.places(self.config)) is not None
+                self.sent = {"ok": ok, "at": time.time(), "err": "" if ok else "Streamer TV isn't added in Plex yet"}
+                if ok and c["plex_stale"]:
+                    self.config.update(plex_stale=False)
             except Exception as e:
                 self.sent = {"ok": False, "at": time.time(), "err": str(e)[:200]}
                 print("plex:", str(e)[:200], flush=True)
