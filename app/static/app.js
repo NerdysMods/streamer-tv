@@ -4,7 +4,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => "&#" + c.ch
 const NAME = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" }, SITES = Object.keys(NAME);
 const QUALITY = { "1080p60": "Up to 1080p, 60 fps", "1080p30": "Up to 1080p, 30 fps", "720p60": "Up to 720p, 60 fps", "720p30": "Up to 720p, 30 fps", "480p": "Up to 480p", "360p": "Up to 360p" };
 const OFFLINE = { auto: "Play their YouTube channel, or old streams if they have none", screen: "Show \"Offline\"", streams: "Only play old streams", videos: "Only play YouTube videos" };
-const RESUME = { yes: "Newest first, and pick up where I left off", no: "Keep going like real TV, even when I'm not watching" };
+const RESUME = { yes: "Newest first, and pick up where I left off", random: "Random, and pick up where I left off", no: "Keep going like real TV, even when I'm not watching" };
 const KEEP = { close: "Until I close the browser", day: "1 day", week: "1 week", month: "30 days", always: "Unlimited, until I sign out" };
 const dur = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : s >= 60 ? Math.floor(s / 60) + " min" : Math.round(s) + " s";
 const at = s => (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + String(Math.floor(s / 60) % 60).padStart(s >= 3600 ? 2 : 1, "0") + ":" + String(Math.floor(s) % 60).padStart(2, "0");
@@ -35,6 +35,7 @@ async function busy(btn, words, job) {
   try { await job(); } catch (e) { if (err) err.textContent = e.message; else toast(e.message, true); }
   btn.disabled = false; btn.textContent = old;
 }
+const how = v => v === "random" ? v : v ? "yes" : "no", unhow = v => v === "random" ? v : v === "yes";
 const low = t => t[0].toLowerCase() + t.slice(1);
 const plain = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const pic = (name, url) => '<span class="pic" aria-hidden="true">' + esc((name || "?")[0].toUpperCase()) + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") + "</span>";
@@ -120,18 +121,63 @@ function found(f, r) {
 }
 function lists() {
   const w = D.watching.length ? '<div class="head"><h2>Playing now</h2></div><div class="list">' + D.watching.map(x => '<div class="w"><div class="txt"><b>' + esc(x.name) + "</b><small>" + esc(x.playing) + (x.title ? ": " + esc(x.title) : "") + "</small><small>" + [x.size, x.mbps + " Mbps", dur(x.secs), x.chat === null ? "" : "chat held back " + x.chat + " s to match"].filter(Boolean).join(" \u00B7 ") + '</small></div><button type="button" class="btn" data-stop="' + x.id + '">Stop</button></div>').join("") + "</div>" : "";
-  const l = [...D.channels].sort((a, b) => !!b.best - !!a.best || a.num - b.num), live = l.filter(c => c.best).length;
-  const all = '<div class="head"><h2>Your streamers</h2>' + (l.length ? '<span class="dim">' + (live ? live + " of " + l.length + " live" : "nobody live right now") + "</span>" : "") + "</div>" + (l.length ? '<div class="list">' + l.map(c => {
+  if (dragging) return;
+  if (moved && (moved.length !== D.channels.length || !D.channels.every(c => moved.includes(c.id)))) moved = null; // someone was added or removed
+  const nums = D.channels.map(c => c.num).sort((a, b) => a - b), l = moved ? moved.map((id, i) => ({ ...D.channels.find(c => c.id === id), num: nums[i] })) : [...D.channels].sort((a, b) => a.num - b.num), live = l.filter(c => c.best).length;
+  const all = '<div class="head"><h2>Your streamers</h2>' + (l.length ? '<span class="dim">' + (live ? live + " of " + l.length + " live" : "nobody live right now") + (l.length > 1 ? " \u00B7 drag the dots to move someone" : "") + "</span>" : "") + "</div>" + (l.length ? '<div class="list order">' + l.map(c => {
     const v = c.live[c.best], bad = Object.keys(c.problems)[0];
-    return '<button type="button" class="ch' + (v ? " on" : "") + (c.on ? "" : " off") + '" data-ch="' + c.id + '"><span class="no n">' + c.num + "</span>" + pic(c.name, c.image && "/img/" + c.id + ".jpg") + '<span class="txt"><b>' + esc(c.name) + (c.verified ? CHECK : "") + "</b><small>" + esc(!c.on ? "Turned off" : v ? v.title : bad ? NAME[bad] + ": " + c.problems[bad] : !c.checked ? "Checking" : c.now === "Offline" ? "Offline" : c.waits !== null ? (c.waits > 20 ? "Picks up at " + at(c.waits) + " in: " : "Up next: ") + c.now : (c.old ? "Old stream: " : "Playing: ") + c.now) + "</small>" +
+    return '<div class="line" data-row="' + c.id + '">' + (l.length > 1 ? '<button type="button" class="grab" title="Drag to move" aria-label="Move ' + esc(c.name) + '. Drag, or press the up and down arrow keys">' + DOTS + "</button>" : "") + '<button type="button" class="ch' + (v ? " on" : "") + (c.on ? "" : " off") + '" data-ch="' + c.id + '"><span class="no n">' + c.num + "</span>" + pic(c.name, c.image && "/img/" + c.id + ".jpg") + '<span class="txt"><b>' + esc(c.name) + (c.verified ? CHECK : "") + "</b><small>" + esc(!c.on ? "Turned off" : v ? v.title : bad ? NAME[bad] + ": " + c.problems[bad] : !c.checked ? "Checking" : c.now === "Offline" ? "Offline" : c.waits !== null ? (c.waits > 20 ? "Picks up at " + at(c.waits) + " in: " : "Up next: ") + c.now : (c.old ? "Old stream: " : "Playing: ") + c.now) + "</small>" +
       (v && (v.game || v.viewers) ? "<small>" + [v.game, v.viewers ? big(v.viewers) + " watching" : ""].filter(Boolean).map(esc).join(" \u00B7 ") + "</small>" : "") + '</span><span class="st"><span class="tag ' + (v ? 'live">LIVE' : c.on && c.checked && c.now !== "Offline" ? 'vid">' + (c.old ? "RERUN" : "VIDEOS") : 'no">OFF') + '</span><span class="sites">' +
-      SITES.filter(s => c[s]).map(s => '<span class="s' + (c.live[s] ? " up" : "") + (s === c.best ? " pick" : "") + '">' + NAME[s] + "</span>").join("") + "</span></span></button>";
-  }).join("") + "</div>" : '<div class="card empty"><b>Nobody here yet</b>Add the first one above.</div>');
-  for (const [id, h] of [["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const at = el.contains(document.activeElement) && document.activeElement.dataset.ch; el.innerHTML = h; el.dataset.h = h; if (at) { const b = $('[data-ch="' + at + '"]'); if (b) b.focus(); } } }
+      SITES.filter(s => c[s]).map(s => '<span class="s' + (c.live[s] ? " up" : "") + (s === c.best ? " pick" : "") + '">' + NAME[s] + "</span>").join("") + "</span></span></button></div>";
+  }).join("") + "</div>" + (moved ? '<div class="keep"><span>Channels moved</span><button type="button" class="btn main" data-keep="1">Save order</button><button type="button" class="btn" data-keep="">Cancel</button></div>' : "") : '<div class="card empty"><b>Nobody here yet</b>Add the first one above.</div>');
+  for (const [id, h] of [["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const a = el.contains(document.activeElement) && document.activeElement, at = a && a.dataset.ch, grip = a && a.classList.contains("grab") && a.closest("[data-row]").dataset.row; el.innerHTML = h; el.dataset.h = h; const b = at ? $('[data-ch="' + at + '"]') : grip ? $('[data-row="' + grip + '"] .grab') : null; if (b) b.focus({ preventScroll: true }); if (id === "#all") $$(".grab", el).forEach(grip_); } }
+}
+
+// Moving channels around. Nothing changes until Save order is pressed
+const DOTS = '<svg width="12" height="18" aria-hidden="true">' + [3, 9, 15].map(y => '<circle cx="3" cy="' + y + '" r="1.6"/><circle cx="9" cy="' + y + '" r="1.6"/>').join("") + "</svg>";
+let moved = null, dragging = false;
+function dropped() {
+  const now = $$(".order .line").map(r => r.dataset.row), was = [...D.channels].sort((a, b) => a.num - b.num).map(c => c.id);
+  moved = now.join() === was.join() ? null : now; dragging = false; $("#all").dataset.h = ""; lists();
+}
+function grip_(h) {
+  const row = h.closest(".line"), list = row.parentElement;
+  h.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); let y = e.clientY, hold = y - row.getBoundingClientRect().top, frame = 0; dragging = true; row.classList.add("moving");
+    const step = () => {
+      if (!dragging) return;
+      const edge = y < 80 ? -14 : y > innerHeight - 90 ? 14 : 0; if (edge) scrollBy(0, edge);
+      const next = [...list.children].find(c => { if (c === row) return false; const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+      if (next !== row.nextElementSibling) list.insertBefore(row, next);
+      row.style.transform = ""; row.style.transform = "translateY(" + (y - hold - row.getBoundingClientRect().top) + "px)";
+      frame = requestAnimationFrame(step);
+    };
+    const move = m => { if (m.pointerId === e.pointerId) y = m.clientY; }; frame = requestAnimationFrame(step);
+    const end = keep => { cancelAnimationFrame(frame); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", drop); row.classList.remove("moving"); row.style.transform = ""; if (keep) dropped(); else { dragging = false; $("#all").dataset.h = ""; lists(); } };
+    const up = () => end(true), drop = () => end(false); // on the window, because the row itself moves around the page
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", drop);
+  };
+  h.onkeydown = e => {
+    const up = e.key === "ArrowUp"; if (!up && e.key !== "ArrowDown") return; e.preventDefault();
+    const sib = up ? row.previousElementSibling : row.nextElementSibling; if (!sib) return;
+    list.insertBefore(row, up ? sib : sib.nextElementSibling); h.focus(); dropped(); const n = $('[data-row="' + row.dataset.row + '"]'); if (n) n.scrollIntoView({ block: "nearest" });
+  };
+}
+async function saveOrder(b) {
+  await busy(b, "Saving", async () => {
+    const r = await api("/api/arrange", { ids: moved }); moved = null; await load();
+    if (r.done) return toast("Saved. Plex is updating its guide, give it a minute");
+    closeBox(); closeBox.back = null; const m = document.createElement("div"); m.className = "modal";
+    m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-label="Update Plex"><h2>Saved. Now update Plex</h2><p>Your channels already play in the new order. Plex just has to read the new names.</p><ol><li>' + (r.link ? "Press <b>Open Plex</b>. It goes straight to <b>Live TV &amp; DVR</b>." : "In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>.") + "</li><li>On the right, press <b>Refresh Guide</b>. It takes about a minute.</li></ol><p class=\"dim\" style=\"margin-top:14px\">Want this to happen by itself next time? Add your Plex token in <a href=\"#settings\">Settings</a>.</p>" +
+      '<div class="acts" style="margin-top:18px">' + (r.link ? '<a class="btn main" target="_blank" rel="noopener noreferrer" href="' + esc(r.link) + '">Open Plex</a>' : "") + '<button type="button" class="btn x">Done</button></div></div>';
+    document.body.appendChild(m); document.documentElement.style.overflow = "hidden"; $(".x", m).onclick = closeBox; $$("a[href='#settings']", m).forEach(a => { a.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); }; $(".btn", m).focus();
+  });
 }
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-ch],[data-stop],[data-copy]"); if (!b) return;
+  const b = e.target.closest("[data-ch],[data-stop],[data-copy],[data-keep]"); if (!b) return;
   if (b.dataset.ch) edit(D.channels.find(c => c.id === b.dataset.ch));
+  else if (b.dataset.keep) saveOrder(b);
+  else if (b.dataset.keep === "") { moved = null; lists(); }
   else if (b.dataset.stop) busy(b, "Stopping", async () => { await api("/api/stop", { id: b.dataset.stop }); await new Promise(r => setTimeout(r, 1200)); await load(); });
   else copy(b.dataset.copy);
 });
@@ -212,7 +258,7 @@ function edit(c) {
     '<div class="two"><label>Name<input name="name" maxlength="60" value="' + esc(c.name) + '" required></label><label>Channel<input name="num" type="number" min="1" max="9999" value="' + c.num + '" required></label></div>' +
     SITES.map(s => "<label>" + NAME[s] + '<input name="' + s + '" value="' + esc(LINK[s](c)) + '" placeholder="Not used" autocomplete="off" spellcheck="false"></label>').join("") +
     '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + low(QUALITY[S.quality]) + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
-    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + low(OFFLINE[S.offline]) + ")", ...OFFLINE, extra: "Play another YouTube channel" }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label><div class="second" hidden></div><label class="res1" hidden>Order<select name="resume">' + options({ "": "Usual (" + low(RESUME[S.resume ? "yes" : "no"]) + ")", ...RESUME }, c.resume === null ? "" : c.resume ? "yes" : "no") + "</select></label>" +
+    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + low(OFFLINE[S.offline]) + ")", ...OFFLINE, extra: "Play another YouTube channel" }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label><div class="second" hidden></div><label class="res1" hidden>Order<select name="resume">' + options({ "": "Usual (" + low(RESUME[how(S.resume)]) + ")", ...RESUME }, c.resume === null ? "" : how(c.resume)) + "</select></label>" +
     '<fieldset><legend>Which site to use when they\'re live on more than one</legend><label class="tick"><input type="checkbox" name="same"' + (c.order ? "" : " checked") + '><span>Usual order (' + S.order.map(s => NAME[s]).join(", ") + ')</span></label><div class="ord"' + (c.order ? "" : " hidden") + "></div></fieldset>" +
     '<div class="pair"><label>Chat over the stream<select name="chat">' + onoff(S.chat, c.chat) + '</select></label><label>Show which site it\'s from<select name="mark">' + onoff(S.mark, c.mark) + '</select></label></div>' +
     '<label class="tick ownt"><input type="checkbox" name="own"' + (c.look ? " checked" : "") + '><span>Different spot and size for this streamer</span></label><div class="own" hidden></div>' +
@@ -237,7 +283,7 @@ function edit(c) {
       const r = await api("/api/find", { text: full }), hit = r.sure === s && r.found[s][0];
       if (r.sure !== s || !hit) throw new Error("That " + NAME[s] + " link is for another site"); sites[s] = hit.id; if (s === "youtube") sites.handle = hit.handle || ""; if (!c.image) c.image = hit.image || "";
     }
-    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, ...second, resume: f.resume.value === "" ? null : f.resume.value === "yes", chat: three(f.chat.value), mark: three(f.mark.value), look: f.own.checked ? look ? look() : c.look : null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
+    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, ...second, resume: f.resume.value === "" ? null : unhow(f.resume.value), chat: three(f.chat.value), mark: three(f.mark.value), look: f.own.checked ? look ? look() : c.look : null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
     closeBox(); toast("Saved"); await load();
   }); };
 }
@@ -247,7 +293,7 @@ function edit(c) {
 function settings(el) {
   const s = D.settings;
   el.innerHTML = '<form class="card" id="usual"><h2>Usual settings</h2><p class="dim">Every streamer uses these unless you change it for them.</p><fieldset><legend>Which site to use when they\'re live on more than one</legend><div class="ord"></div></fieldset>' +
-    '<label>Picture quality<select name="quality">' + options(QUALITY, s.quality) + '</select><small>If a stream doesn\'t have it, the next one down is used</small></label><label>When they\'re offline<select name="offline">' + options(OFFLINE, s.offline) + '</select></label><label>Order for old streams and videos<select name="resume">' + options(RESUME, s.resume ? "yes" : "no") + "</select><small>New uploads go next, after the one you're in the middle of</small></label>" +
+    '<label>Picture quality<select name="quality">' + options(QUALITY, s.quality) + '</select><small>If a stream doesn\'t have it, the next one down is used</small></label><label>When they\'re offline<select name="offline">' + options(OFFLINE, s.offline) + '</select></label><label>Order for old streams and videos<select name="resume">' + options(RESUME, how(s.resume)) + "</select><small>Newest first puts new uploads next. Random doesn't repeat one until you've seen them all</small></label>" +
     '<label class="tick"><input type="checkbox" name="sponsors"' + (s.sponsors ? " checked" : "") + '><span>Skip sponsor parts in YouTube videos<small>Uses SponsorBlock, where viewers mark them. Not for live streams</small></span></label>' +
     '<label>Streams at once<input name="max" type="number" min="1" max="20" value="' + s.max + '" style="max-width:110px" required><small>Nothing runs unless someone is watching. Plex reads this when you add the tuner</small></label><p class="err" role="alert"></p><button class="btn main">Save</button></form>' +
     '<form class="card" id="chat"><h2>On the picture</h2><p class="dim">The server has to redraw the whole video for these, so they use more CPU while someone is watching.</p><label class="tick"><input type="checkbox" name="chat"' + (s.chat ? " checked" : "") + '><span>Chat<small>Live streams, and old ones when the site saved their chat</small></span></label><label class="tick"><input type="checkbox" name="mark"' + (s.mark ? " checked" : "") + '><span>Which site it\'s from, like "YouTube"</span></label><p class="dim" style="margin-top:10px">You can change both for a single streamer.</p><div class="where"></div><p class="err" role="alert"></p><button class="btn main">Save</button><small style="display:block;margin-top:8px">If you\'re watching, it changes within a few seconds</small></form>' +
@@ -258,7 +304,7 @@ function settings(el) {
     '<p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button>' + (s.plex.set ? '<button type="button" class="btn go">Update the guide now</button><button type="button" class="btn quiet red forget">Forget the token</button>' : "") + "</div></form>" +
     '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
   const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
-  const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, resume: f.resume.value === "yes", sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
+  const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, resume: unhow(f.resume.value), sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
   on("#chat", "Saving", f => save({ chat: f.chat.checked, mark: f.mark.checked, look: place() })); const live = D.channels.find(c => thumb(c)), place = chatBox($(".where", el), s.look, live && thumb(live)), cf = $("#chat", el), both = () => { $(".where", cf).hidden = !cf.chat.checked && !cf.mark.checked; place.show(cf.chat.checked, cf.mark.checked); };
   cf.chat.onchange = cf.mark.onchange = both; both();
   const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
@@ -279,7 +325,8 @@ function plexPage(el) {
     "<li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>, and press <b>Set Up Plex Tuner</b>. If you already have a tuner there, add another one.</li>" +
     "<li>If Streamer TV isn't in the list, press <b>Don't see your HDHomeRun device?</b>, paste this and press <b>Connect</b>:" + code(location.host) + "</li>" +
     "<li>Leave the postal code empty. Press <b>Have an XMLTV guide on your server?</b> and paste this:" + code(http + "/guide.xml") + "</li><li>Check that each channel is matched to its own name, then continue.</li></ol></div>" +
-    '<div class="card"><h2>After you add a new streamer</h2><p class="dim">Plex only looks for new channels when asked. In <b>Live TV &amp; DVR</b>, open the Streamer TV tuner\'s channels, press <b>Scan Channels</b>, and tick the new one.</p></div>' +
+    '<div class="card"><h2>After you add a new streamer</h2><p class="dim">Plex only shows new channels once you switch them on.</p><ol><li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>.</li><li>Under Streamer TV, press the orange <b>enabled</b> next to Channels.</li><li>Press <b>Rescan</b>, tick the new ones, and press <b>Save</b>.</li></ol><p class="open" hidden style="margin-top:16px"></p></div><div class="card"><h2>After you move channels</h2><p class="dim">In the same place in Plex, press <b>Refresh Guide</b>. With a Plex token in Settings, that happens by itself.</p></div>' +
     '<p class="dim" style="margin-top:14px">' + (D.seen_plex ? "Something last read the channel list " + dur(Math.max(1, D.now - D.seen_plex)) + " ago." : "Plex hasn't looked at Streamer TV since it last started.") + "</p>";
+  api("/api/plex/where").then(r => { const p = $(".open", el); if (r.link && p) { p.innerHTML = '<a class="btn" target="_blank" rel="noopener noreferrer" href="' + esc(r.link) + '">Open Plex</a>'; p.hidden = false; } }).catch(() => {});
 }
 start();
