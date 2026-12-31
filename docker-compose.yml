@@ -1,0 +1,19 @@
+services:
+  streamer-tv:
+    build:
+      context: .
+      args:
+        FRESH: ${FRESH:-0}
+    image: streamer-tv
+    ports:
+      - "8090:8080"        # open http://<this machine>:8090
+    volumes:
+      - data:/data         # your streamers and settings live here
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

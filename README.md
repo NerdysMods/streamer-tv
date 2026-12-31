@@ -1,2 +1,54 @@
-# streamer-tv
-Watch Twitch, Kick and YouTube streamers as live TV channels in Plex.
+# Streamer TV
+
+Watch Twitch, Kick and YouTube streamers as live TV channels in Plex. Each streamer gets their own channel, and the guide shows who is live.
+
+It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like antenna channels. **Nothing plays in the background:** a stream starts when you pick its channel and stops when you leave.
+
+## What you get
+
+- **A page to manage it all.** Paste a link or type a name, and it looks for the same person on all three sites.
+- **One channel per streamer**, even if they stream to several sites at once. You pick which site is used first. If one ends, the next one takes over.
+- **Settings for each streamer:** picture quality, site order, channel number, phone alerts, and what plays when they're offline.
+- **YouTube channels as TV.** When someone is offline, their channel can play their videos back to back, with the titles in the guide.
+- **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
+- **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
+- **Phone alerts** through [ntfy](https://ntfy.sh) when someone goes live.
+
+## Install
+
+You need Docker, and Plex with Plex Pass (Plex only allows live TV with it).
+
+```bash
+git clone https://github.com/NerdysMods/streamer-tv.git
+cd streamer-tv
+docker compose up -d --build
+```
+
+Open `http://<this machine>:8090`, pick a password, add a streamer, then follow the **Add to Plex** tab.
+
+## Good to know
+
+- Video is passed on as it is, so it needs little CPU. Expect 6 to 8 Mbps for each 1080p stream.
+- Plex only looks for new channels when asked. After you add a streamer, scan for channels in Plex's Live TV settings.
+- Without a Plex token, channels still play, but the guide only changes when Plex refreshes it. With one, it changes within a minute or two.
+- There's no chat, and you're a bit behind the live stream.
+- It doesn't sign in to Twitch, Kick or YouTube, so subscriber-only streams don't work.
+- These sites don't officially support watching this way, and now and then one of them changes something and a site stops working. Updating usually fixes it. Keep it for your own use.
+
+## Updating
+
+```bash
+git pull && FRESH=$(date +%s) docker compose up -d --build        # also gets the newest streamlink and yt-dlp
+docker compose exec streamer-tv python -m app reset-password      # forgot the password
+docker compose restart                                            #   (run this after a reset)
+docker compose logs                                               # something's wrong
+```
+
+Every update is listed in [What's new](CHANGELOG.md).
+
+## Safety
+
+- The page needs your password. The channel list, guide and streams don't, because Plex can't sign in, so **don't open this port to the internet**.
+- Your Plex and ntfy tokens are kept in the `data` volume, and the page never shows them again.
+
+It's built on [Streamlink](https://streamlink.github.io), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org).
