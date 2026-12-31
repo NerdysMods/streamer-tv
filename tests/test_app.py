@@ -273,21 +273,31 @@ class Chat(Base):
         for n, t in (("Ann", "hello " * 40), ("Nightbot", "buy"), ("Bo", "!cmd"), ("Cy", "\U0001F525" * 50 + "A" * 400)):
             r.add("twitch", n, [("text", t)])
         look = store.LOOK
-        v = chat.View(r, look, 300, 400, 1080, lambda: 0)
-        self.assertEqual(len(v.frame()), 300 * 400 * 4)
-        self.assertTrue(any(v.frame()[3::4]))
+        v, now = chat.View(r, look, 300, 400, 1080), time.time()
+        self.assertEqual(len(v.frame(now)), 300 * 400 * 4)
+        self.assertTrue(any(v.frame(now)[3::4]))
         self.assertEqual([m["name"] for m in r.recent(time.time(), 0) if not v.hidden(m)], ["Ann", "Cy"])
-        self.assertFalse(any(chat.View(r, {**look, "nudge": 30}, 300, 400, 1080, lambda: 0).frame()))  # held back
+        self.assertFalse(any(v.frame(now - 30)))  # held back
 
     def test_the_playlist_tells_how_old_the_video_is(self):
         t = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - 20))
         self.assertAlmostEqual(play.age_of("#EXTM3U\n#EXT-X-PROGRAM-DATE-TIME:%s\n#EXTINF:2.000,live\na.ts\n#EXTINF:2.0,\nb.ts\n" % t), 17, delta=1.2)
         self.assertIsNone(play.age_of("#EXTM3U\n#EXTINF:2,\na.ts"))
 
+    def test_chat_scrolls_evenly_though_video_comes_in_lumps(self):
+        at, seen = 100, []
+        for lump in range(3):  # two seconds of video, all at once
+            for _ in range(16):
+                at = play.chat_clock(at, 102 + 2 * lump)
+                seen.append(at)
+        self.assertEqual({round(b - a, 3) for a, b in zip(seen, seen[1:])}, {.125})
+        self.assertEqual(play.chat_clock(at, at - 3), at - 3)     # never ahead of what's allowed
+        self.assertEqual(play.chat_clock(at, at + 60), at + 52)   # and it doesn't stay far behind after a pause
+
     def test_fainter_text(self):
         r = chat.Room()
         r.add("twitch", "Ann", [("text", "hello")])
-        top = lambda solid: max(chat.View(r, {**store.LOOK, "back": 0, "solid": solid}, 300, 200, 1080, lambda: 0).frame()[3::4])
+        top = lambda solid: max(chat.View(r, {**store.LOOK, "back": 0, "solid": solid}, 300, 200, 1080).frame(time.time())[3::4])
         self.assertEqual((top(100), top(40)), (255, 102))
 
     def test_a_streamer_can_differ(self):
@@ -305,6 +315,47 @@ class Chat(Base):
         s.asked, s.site = 0, "twitch"
         self.assertEqual((s.look()["chat"], s.look()["mark"]), (False, "twitch"))
 
+
+
+class OldChat(unittest.TestCase):
+    ITEM = {"id": "1", "site": "twitch", "url": "x", "secs": 3000}
+
+    def test_it_stays_ahead_and_keeps_the_time(self):
+        asked = []
+
+        def pages(room, at):
+            asked.append(at)
+            for t in range(int(at), 3000, 20):
+                yield t + 20, [(t + 1, "Ann", [("text", "at %d" % (t + 1))], ""), (t + 2, "", [], "")]
+        was, chat.Replay._twitch = chat.Replay._twitch, pages
+        r = chat.Replay(self.ITEM, 1000)
+        try:
+            self.assertTrue(r.wait(1000, 5))
+            self.assertEqual(asked, [980])
+            self.assertEqual([m["t"] for m in r.recent(1000, 950)], [981])
+            r.need = 2000  # the viewer is somewhere else now
+            self.assertTrue(r.wait(2000, 5))
+            self.assertEqual(asked, [980, 1980])
+            self.assertFalse(r.recent(1700, 1000))
+            time.sleep(.1)
+            self.assertLess(r.have, 2120)
+            got = [m["t"] for m in r.recent(2090, 0)]
+            self.assertEqual(got, sorted(set(got)))
+        finally:
+            r.close()
+            chat.Replay._twitch = was
+
+    def test_no_saved_chat_doesnt_hold_up_the_video(self):
+        was, chat.Replay._twitch = chat.Replay._twitch, lambda room, at: iter(())
+        r = chat.Replay(self.ITEM, 0)
+        self.assertTrue(r.wait(99, 5))
+        chat.Replay._twitch = was
+
+    def test_same_second(self):
+        self.assertEqual(chat.spread([3, 3, 5], lambda x: x), [(3, 3), (3.5, 3), (5, 5)])
+
+    def test_twitch_pieces(self):
+        self.assertEqual(chat.fragments([{"text": "hi "}, {"text": "Kappa", "emote": {"emoteID": "25"}}]), [("text", "hi "), ("img", "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0")])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
