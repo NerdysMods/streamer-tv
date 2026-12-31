@@ -1,0 +1,210 @@
+"use strict";
+const $ = (s, el) => (el || document).querySelector(s), $$ = (s, el) => [...(el || document).querySelectorAll(s)];
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const NAME = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" }, SITES = Object.keys(NAME);
+const QUALITY = { "1080p60": "Up to 1080p, 60 fps", "1080p30": "Up to 1080p, 30 fps", "720p60": "Up to 720p, 60 fps", "720p30": "Up to 720p, 30 fps", "480p": "Up to 480p", "360p": "Up to 360p" };
+const OFFLINE = { screen: "Show an \"Offline\" picture", videos: "Play their YouTube videos" };
+const KEEP = { close: "Until I close the browser", day: "1 day", week: "1 week", month: "30 days", always: "Unlimited, until I sign out" };
+const dur = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : s >= 60 ? Math.floor(s / 60) + " min" : Math.round(s) + " s";
+const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "K" : Number(n).toLocaleString();
+const options = (o, now) => Object.keys(o).map(k => '<option value="' + k + '"' + (k === now ? " selected" : "") + ">" + esc(o[k]) + "</option>").join("");
+let D = null, timer = 0, drawn = "";
+
+async function api(path, body) {
+  let r, j;
+  try {
+    r = await fetch(path, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json", "X-Dash": "1" }, body: JSON.stringify(body) });
+    j = await r.json();
+  } catch (e) { throw new Error("Can't reach Streamer TV. Is it still running?"); }
+  if (r.status === 401 && path !== "/api/login") { D = null; start(); }
+  if (!r.ok) throw new Error(j.error || "Something went wrong");
+  return j;
+}
+function toast(text, bad) {
+  const t = $("#toast"); t.textContent = text; t.className = bad ? "show bad" : "show";
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ""; }, bad ? 6000 : 3000);
+}
+// Runs a button's job once, shows it's busy, and says what went wrong next to it
+async function busy(btn, words, job) {
+  if (btn.disabled) return;
+  const old = btn.textContent, err = $(".err", btn.closest("form,.card,.box") || document);
+  if (err) err.textContent = "";
+  btn.disabled = true; btn.textContent = words;
+  try { await job(); } catch (e) { if (err) err.textContent = e.message; else toast(e.message, true); }
+  btn.disabled = false; btn.textContent = old;
+}
+const plain = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const pic = (name, url) => '<span class="pic" aria-hidden="true">' + esc((name || "?")[0].toUpperCase()) + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") + "</span>";
+document.addEventListener("error", e => { if (e.target.tagName === "IMG" && e.target.closest(".pic")) e.target.remove(); }, true);
+
+// Sign in
+
+function gate(first) {
+  closeBox(); drawn = "";
+  let last = "month"; try { last = localStorage.keep || last; } catch (e) { /* private window */ }
+  $("#app").innerHTML = '<form class="card gate"><h1>' + (first ? "Welcome! Pick a password" : "Sign in") + "</h1>" + (first ? '<p class="dim" style="margin-top:6px">You\'ll use it to open this page.</p>' : "") +
+    '<label>Password<input type="password" name="p" autocomplete="' + (first ? "new-password" : "current-password") + '"' + (first ? ' minlength="8"' : "") + " required></label>" +
+    (first ? '<label>Once more<input type="password" name="q" autocomplete="new-password" required></label>' : "") +
+    '<label>Remember me on this device<select name="keep">' + options(KEEP, last) + '</select></label><p class="err" role="alert"></p><button class="btn main">' + (first ? "Save" : "Sign in") + "</button></form>";
+  const f = $("form"); f.p.focus();
+  f.onsubmit = e => { e.preventDefault(); busy($("button", f), "One moment", async () => {
+    if (first && f.p.value !== f.q.value) throw new Error("Those two don't match");
+    await api(first ? "/api/setup" : "/api/login", { password: f.p.value, keep: f.keep.value });
+    try { localStorage.keep = f.keep.value; } catch (x) { /* private window */ }
+    await start();
+  }); };
+}
+async function start() {
+  clearInterval(timer);
+  let s; try { s = await api("/api/state"); } catch (e) { $("#app").innerHTML = '<p class="wait">' + esc(e.message) + "</p>"; setTimeout(start, 5000); return; }
+  if (!s.setup) return gate(true);
+  if (!s.in) return gate(false);
+  await load(); timer = setInterval(load, 10000);
+}
+async function load() { try { D = await api("/api/data"); } catch (e) { if (D) toast(e.message, true); return; } draw(); }
+const page = () => ({ "#settings": "settings", "#plex": "plex" })[location.hash] || "home";
+
+function draw() {
+  if (!D) return;
+  const p = page();
+  if (!$("#main")) {
+    $("#app").innerHTML = '<header><div class="brand"><img src="/static/icon.svg" alt=""><h1>Streamer TV</h1></div><nav aria-label="Pages"></nav><button type="button" class="btn quiet out">Sign out</button></header><main id="main"></main><footer></footer>';
+    $(".out").onclick = () => leave(false); drawn = "";
+  }
+  $("nav").innerHTML = [["home", "", "Streamers"], ["settings", "settings", "Settings"], ["plex", "plex", "Add to Plex"]].map(x => '<a href="#' + x[1] + '"' + (x[0] === p ? ' aria-current="page"' : "") + ">" + x[2] + "</a>").join("");
+  $("footer").textContent = "Version " + D.version;
+  if (p === "home") { if (drawn !== "home") { home(); drawn = "home"; } lists(); }
+  else if (drawn !== p) { drawn = p; (p === "settings" ? settings : plexPage)($("#main")); }
+}
+async function leave(all) { try { await api("/api/logout", { all }); } catch (e) { return toast(e.message, true); } D = null; location.hash = ""; start(); }
+addEventListener("hashchange", () => { scrollTo(0, 0); draw(); });
+
+// Streamers
+
+function home() {
+  $("#main").innerHTML = (D.missing.length ? '<p class="note">Missing: ' + esc(D.missing.join(", ")) + ". Streams won't play until the container is rebuilt.</p>" : "") +
+    '<form class="card" id="add"><h2>Add a streamer</h2><p class="dim">Paste their Twitch, Kick or YouTube link, or type their name.</p><div class="add"><input name="t" placeholder="twitch.tv/name" aria-label="Link or name" autocomplete="off" spellcheck="false" required><button class="btn main">Find</button></div><p class="err" role="alert"></p><div class="res"></div></form>' +
+    '<section id="now"></section><section id="all"></section>';
+  const f = $("#add");
+  f.onsubmit = e => { e.preventDefault(); if (f.t.value.trim()) busy($(".add .btn", f), "Looking", async () => found(f, await api("/api/find", { text: f.t.value }))); };
+}
+function found(f, r) {
+  const l = SITES.map(s => r.found.find(x => x.site === s)).filter(Boolean), good = l.filter(x => x.id), box = $(".res", f), first = good.find(x => x.site === r.sure) || good[0];
+  const have = D.channels.find(c => good.some(x => x.site === r.sure && c[x.site] === x.id));
+  box.innerHTML = '<div class="found">' + l.map(x => x.err ? '<p class="dim">' + esc(x.err) + "</p>" :
+    '<label class="hit"><input type="checkbox" name="s" value="' + x.site + '"' + (!r.sure || x.site === r.sure || plain(x.name) === plain(first.name) ? " checked" : "") + ">" + pic(x.name, x.image) + '<span class="txt"><b>' + esc(x.name) + "</b><small>" + NAME[x.site] + (x.live ? " \u00B7 live now: " + esc(x.live.title) : "") + "</small></span></label>").join("") + "</div>" +
+    (good.length > 1 ? '<p class="dim" style="margin-top:10px">Untick any that isn\'t the same person.</p>' : "") + (have ? '<p class="dim" style="margin-top:10px">You already have ' + esc(have.name) + ".</p>" : "") +
+    '<div class="acts"><button type="button" class="btn main put">Add ' + esc(first.name) + '</button><button type="button" class="btn quiet no">Cancel</button></div>';
+  $(".no.btn", box).onclick = () => { box.innerHTML = ""; f.reset(); };
+  $(".put", box).onclick = e => busy(e.target, "Adding", async () => {
+    const on = $$("[name=s]:checked", box).map(i => good.find(x => x.site === i.value)); if (!on.length) throw new Error("Tick at least one");
+    const main = on.find(x => x.site === r.sure) || on[0], c = { name: main.name, image: (on.find(x => x.image) || {}).image || "" };
+    on.forEach(x => { c[x.site] = x.id; if (x.site === "youtube") c.handle = x.handle || ""; });
+    await api("/api/channel", c); box.innerHTML = ""; f.reset(); toast(c.name + " added"); await load(); setTimeout(load, 3000);
+  });
+}
+function lists() {
+  const w = D.watching.length ? '<div class="head"><h2>Playing now</h2></div><div class="list">' + D.watching.map(x => '<div class="w"><div class="txt"><b>' + esc(x.name) + "</b><small>" + esc(x.playing) + (x.title ? ": " + esc(x.title) : "") + "</small><small>" + [x.size, x.mbps + " Mbps", dur(x.secs)].filter(Boolean).join(" \u00B7 ") + '</small></div><button type="button" class="btn" data-stop="' + x.id + '">Stop</button></div>').join("") + "</div>" : "";
+  const l = [...D.channels].sort((a, b) => !!b.best - !!a.best || a.num - b.num), live = l.filter(c => c.best).length;
+  const all = '<div class="head"><h2>Your streamers</h2>' + (l.length ? '<span class="dim">' + (live ? live + " of " + l.length + " live" : "nobody live right now") + "</span>" : "") + "</div>" + (l.length ? '<div class="list">' + l.map(c => {
+    const v = c.live[c.best], bad = Object.keys(c.problems)[0];
+    return '<button type="button" class="ch' + (v ? " on" : "") + (c.on ? "" : " off") + '" data-ch="' + c.id + '"><span class="no n">' + c.num + "</span>" + pic(c.name, c.image && "/img/" + c.id + ".jpg") + '<span class="txt"><b>' + esc(c.name) + "</b><small>" + esc(!c.on ? "Turned off" : v ? v.title : bad ? NAME[bad] + ": " + c.problems[bad] : !c.checked ? "Checking" : c.now === "Offline" ? "Offline" : "Playing videos: " + c.now) + "</small>" +
+      (v && (v.game || v.viewers) ? "<small>" + [v.game, v.viewers ? big(v.viewers) + " watching" : ""].filter(Boolean).map(esc).join(" \u00B7 ") + "</small>" : "") + '</span><span class="st"><span class="tag ' + (v ? 'live">LIVE' : c.on && c.checked && c.now !== "Offline" ? 'vid">VIDEOS' : 'no">OFF') + '</span><span class="sites">' +
+      SITES.filter(s => c[s]).map(s => '<span class="s' + (c.live[s] ? " up" : "") + (s === c.best ? " pick" : "") + '">' + NAME[s] + "</span>").join("") + "</span></span></button>";
+  }).join("") + "</div>" : '<div class="card empty"><b>No streamers yet</b>Add the first one above.</div>');
+  for (const [id, h] of [["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const at = el.contains(document.activeElement) && document.activeElement.dataset.ch; el.innerHTML = h; el.dataset.h = h; if (at) { const b = $('[data-ch="' + at + '"]'); if (b) b.focus(); } } }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-ch],[data-stop],[data-copy]"); if (!b) return;
+  if (b.dataset.ch) edit(D.channels.find(c => c.id === b.dataset.ch));
+  else if (b.dataset.stop) busy(b, "Stopping", async () => { await api("/api/stop", { id: b.dataset.stop }); await new Promise(r => setTimeout(r, 1200)); await load(); });
+  else copy(b.dataset.copy);
+});
+async function copy(t) {
+  try { await navigator.clipboard.writeText(t); } catch (e) { const a = document.createElement("textarea"); a.value = t; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); }
+  toast("Copied");
+}
+
+// A site order with up and down buttons. get() gives the list back
+function orderBox(el, list) {
+  const show = at => {
+    el.innerHTML = list.map((s, i) => '<div class="or"><span class="dim">' + (i + 1) + "</span><b>" + NAME[s] + '</b><button type="button" class="btn" data-m="' + i + ',-1" aria-label="Move ' + NAME[s] + ' up"' + (i ? "" : " disabled") + '>\u2191</button><button type="button" class="btn" data-m="' + i + ',1" aria-label="Move ' + NAME[s] + ' down"' + (i < list.length - 1 ? "" : " disabled") + ">\u2193</button></div>").join("");
+    $$("[data-m]", el).forEach(b => { b.onclick = () => { const [i, d] = b.dataset.m.split(",").map(Number); list.splice(i + d, 0, list.splice(i, 1)[0]); show([i + d, d]); }; });
+    if (at) { const b = $('[data-m="' + at[0] + "," + at[1] + '"]', el); (b.disabled ? $('[data-m="' + at[0] + "," + -at[1] + '"]', el) : b).focus(); }
+  };
+  show(); return () => list.slice();
+}
+
+// One streamer's settings
+
+function closeBox() { const m = $(".modal"); if (m) { m.remove(); document.documentElement.style.overflow = ""; if (closeBox.back && closeBox.back.isConnected) closeBox.back.focus(); } }
+addEventListener("keydown", e => { if (e.key === "Escape") closeBox(); });
+const LINK = { youtube: c => c.youtube ? "youtube.com/" + (c.handle || "channel/" + c.youtube) : "", twitch: c => c.twitch ? "twitch.tv/" + c.twitch : "", kick: c => c.kick ? "kick.com/" + c.kick : "" };
+function edit(c) {
+  closeBox(); closeBox.back = document.activeElement;
+  const S = D.settings, m = document.createElement("div"), usual = c.order || S.order, sites = { youtube: c.youtube, handle: c.handle, twitch: c.twitch, kick: c.kick };
+  m.className = "modal"; m.innerHTML = '<form class="box" role="dialog" aria-label="' + esc(c.name) + '"><div class="top on">' + pic(c.name, c.image && "/img/" + c.id + ".jpg") + "<div><h2>" + esc(c.name) + '</h2><small>Channel ' + c.num + '</small></div><button type="button" class="btn quiet x" aria-label="Close">Close</button></div>' +
+    '<div class="two"><label>Name<input name="name" maxlength="60" value="' + esc(c.name) + '" required></label><label>Channel<input name="num" type="number" min="1" max="9999" value="' + c.num + '" required></label></div>' +
+    SITES.map(s => "<label>" + NAME[s] + '<input name="' + s + '" value="' + esc(LINK[s](c)) + '" placeholder="Not used" autocomplete="off" spellcheck="false"></label>').join("") +
+    '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + QUALITY[S.quality].toLowerCase() + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
+    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + OFFLINE[S.offline].toLowerCase() + ")", ...OFFLINE }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label>' +
+    '<fieldset><legend>Which site to use when they\'re live on more than one</legend><label class="tick"><input type="checkbox" name="same"' + (c.order ? "" : " checked") + '><span>Usual order (' + S.order.map(s => NAME[s]).join(", ") + ')</span></label><div class="ord"' + (c.order ? "" : " hidden") + "></div></fieldset>" +
+    '<label class="tick"><input type="checkbox" name="notify"' + (c.notify ? " checked" : "") + "><span>Send a phone alert when they go live" + (S.ntfy.on ? "" : "<small>Alerts are off right now. Turn them on in Settings</small>") + "</span></label>" +
+    '<label class="tick"><input type="checkbox" name="on"' + (c.on ? " checked" : "") + '><span>Show this channel in Plex</span></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn quiet x">Cancel</button><button type="button" class="btn quiet red last">Remove</button></div></form>';
+  document.body.appendChild(m); document.documentElement.style.overflow = "hidden";
+  const f = $("form", m), get = orderBox($(".ord", m), usual.concat(SITES.filter(s => !usual.includes(s)))), need = () => { $(".need", f).hidden = (f.offline.value || S.offline) !== "videos" || !!f.youtube.value.trim(); };
+  f.same.onchange = () => { $(".ord", f).hidden = f.same.checked; }; f.offline.onchange = f.youtube.oninput = need; need();
+  $$(".x", m).forEach(b => { b.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); };
+  $(".x", f).focus();
+  $(".last", f).onclick = e => { const b = e.target; if (b.dataset.sure) busy(b, "Removing", async () => { await api("/api/remove", { id: c.id }); closeBox(); toast(c.name + " removed"); await load(); }); else { b.dataset.sure = 1; b.textContent = "Really remove?"; } };
+  f.onsubmit = e => { e.preventDefault(); busy($(".btn.main", f), "Saving", async () => {
+    for (const s of SITES) {
+      const v = f[s].value.trim(); if (v === LINK[s](c)) continue;
+      if (!v) { sites[s] = ""; if (s === "youtube") sites.handle = ""; continue; }
+      const full = /[/.]/.test(v) ? v : { youtube: "youtube.com/@", twitch: "twitch.tv/", kick: "kick.com/" }[s] + v.replace(/^@/, "");
+      const r = (await api("/api/find", { text: full })), hit = r.found.find(x => x.site === s && x.id);
+      if (r.sure !== s || !hit) throw new Error("That " + NAME[s] + " link is for another site"); sites[s] = hit.id; if (s === "youtube") sites.handle = hit.handle || ""; if (!c.image) c.image = hit.image || "";
+    }
+    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
+    closeBox(); toast("Saved"); await load();
+  }); };
+}
+
+// Settings
+
+function settings(el) {
+  const s = D.settings;
+  el.innerHTML = '<form class="card" id="usual"><h2>Usual settings</h2><p class="dim">Every streamer uses these unless you change it for them.</p><fieldset><legend>Which site to use when they\'re live on more than one</legend><div class="ord"></div></fieldset>' +
+    '<label>Picture quality<select name="quality">' + options(QUALITY, s.quality) + '</select><small>If a stream doesn\'t have it, the next one down is used</small></label><label>When they\'re offline<select name="offline">' + options(OFFLINE, s.offline) + "</select></label>" +
+    '<label class="tick"><input type="checkbox" name="sponsors"' + (s.sponsors ? " checked" : "") + '><span>Skip sponsor parts in YouTube videos<small>Uses SponsorBlock, where viewers mark them. Not for live streams</small></span></label>' +
+    '<label>Streams at once<input name="max" type="number" min="1" max="20" value="' + s.max + '" style="max-width:110px" required><small>Nothing runs unless someone is watching. Plex reads this when you add the tuner</small></label><p class="err" role="alert"></p><button class="btn main">Save</button></form>' +
+    '<form class="card" id="ntfy"><h2>Phone alerts</h2><p class="dim">Get a message through ntfy when someone goes live. You can turn it off for single streamers.</p><label class="tick"><input type="checkbox" name="on"' + (s.ntfy.on ? " checked" : "") + '><span>Tell me when a streamer goes live</span></label><label>ntfy address<input name="url" value="' + esc(s.ntfy.url) + '" placeholder="https://ntfy.sh/my-streamers" autocomplete="off" spellcheck="false"><small>The server and the topic you follow in the ntfy app</small></label>' +
+    '<label>Access token<input name="token" type="password" autocomplete="off" placeholder="' + (s.ntfy.set ? "Saved. Leave empty to keep it" : "Only if your ntfy needs one") + '"></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn test">Send a test</button></div></form>' +
+    '<form class="card" id="plex"><h2>Plex guide updates</h2><p class="dim">Optional. With this, the guide in Plex changes within a minute or two of someone going live. Without it, channels still play, but the guide only changes when Plex refreshes it.</p><label>Plex address<input name="url" value="' + esc(s.plex.url) + '" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false"></label>' +
+    '<label>Plex token<input name="token" type="password" autocomplete="off" placeholder="' + (s.plex.set ? "Saved. Leave empty to keep it" : "") + '"><small>It\'s a key to your Plex server, so treat it like a password. It stays on this machine</small></label><details><summary>Where do I find my token?</summary><ol><li>Open Plex in your browser and pick any movie or episode.</li><li>Press the three dots, then <b>Get Info</b>, then <b>View XML</b>.</li><li>A page opens. In its address, copy what comes after <b>X-Plex-Token=</b></li></ol></details>' +
+    '<p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button>' + (s.plex.set ? '<button type="button" class="btn go">Update the guide now</button><button type="button" class="btn quiet red forget">Forget the token</button>' : "") + "</div></form>" +
+    '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
+  const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
+  const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
+  const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
+  const n = on("#ntfy", "Saving", async f => { if (f.on.checked && !f.url.value.trim()) throw new Error("Type your ntfy address first"); await save(ntfyPart(f)); f.token.value = ""; });
+  $(".test", n).onclick = e => busy(e.target, "Sending", async () => { await api("/api/settings", ntfyPart(n)); await api("/api/ntfy/test", {}); toast("Sent. Check your phone"); });
+  const p = on("#plex", "Checking", async f => { await save({ plex: { url: f.url.value, token: f.token.value } }); settings(el); });
+  if (s.plex.set) {
+    $(".go", p).onclick = e => busy(e.target, "Updating", async () => { await api("/api/plex/reload", {}); toast("Plex is reading the guide again"); });
+    $(".forget", p).onclick = e => busy(e.target, "Forgetting", async () => { await save({ plex: { forget: true } }); settings(el); });
+  }
+  const w = on("#pw", "Changing", async f => { await api("/api/password", { old: f.old.value, password: f.fresh.value }); f.reset(); toast("Password changed. Other browsers were signed out"); });
+  $(".all", w).onclick = () => leave(true);
+}
+
+function plexPage(el) {
+  const code = t => '<div class="code"><span>' + esc(t) + '</span><button type="button" class="btn" data-copy="' + esc(t) + '">Copy</button></div>', http = "http://" + location.host;
+  el.innerHTML = '<div class="card"><h2>Add it to Plex</h2><p class="dim">You do this once. It needs Plex Pass.</p><ol>' +
+    "<li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>, and press <b>Set Up Plex DVR</b>. If you already have a tuner there, add another one.</li>" +
+    "<li>If Streamer TV isn't in the list, choose to enter the address by hand and paste this:" + code(location.host) + "</li>" +
+    "<li>When it asks for your postal code, choose <b>Have an XMLTV guide on your server?</b> instead and paste this:" + code(http + "/guide.xml") + "</li><li>Check that each channel is matched to its own name, then continue.</li></ol></div>" +
+    '<div class="card"><h2>After you add a new streamer</h2><p class="dim">Plex only looks for new channels when asked. In <b>Live TV &amp; DVR</b>, open the Streamer TV tuner\'s channels, press <b>Scan Channels</b>, and tick the new one.</p></div>' +
+    '<p class="dim" style="margin-top:14px">' + (D.seen_plex ? "Something last read the channel list " + dur(Math.max(1, D.now - D.seen_plex)) + " ago." : "Plex hasn't looked at Streamer TV since it last started.") + "</p>";
+}
+start();
