@@ -12,7 +12,8 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **One channel per streamer**, even if they stream to several sites at once. You pick which site is used first. If one ends, the next one takes over.
 - **Settings for each streamer:** picture quality, site order, channel number, phone alerts and more.
 - **When someone is offline**, their channel plays their YouTube videos, or old streams if they have none. You can also have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
-- **It remembers your place.** Videos and old streams play newest first. Turn the TV off halfway, and it picks up there next time. Anything new goes next in line. You can also let it run on a clock, like real TV.
+- **It remembers your place.** Videos and old streams play newest first, with anything new next in line, or in random order. Turn the TV off halfway, and it picks up there next time. You can also let it run on a clock, like real TV.
+- **Drag your channels** into the order you want them in Plex.
 - **YouTubers who never stream** work too: their channel plays their videos all day.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
@@ -44,7 +45,7 @@ Open `http://<this machine>:8090`, pick a password, add a streamer, then follow 
 
 - Video is passed on as it is, so it needs little CPU. Expect 6 to 8 Mbps for each 1080p stream.
 - Chat and the label are drawn into the picture, so the server has to redo the whole video while someone watches with them on. Expect about 3 CPU cores for 1080p at 60 fps.
-- Plex only looks for new channels when asked. After you add a streamer, scan for channels in Plex's Live TV settings.
+- After you add a streamer, switch on the new channel in Plex's Live TV settings. After you move channels around, press Refresh Guide there. The Add to Plex tab has the steps and a link.
 - Without a Plex token, channels still play, but the guide only changes when Plex refreshes it. With one, it changes within a minute or two.
 - You're a bit behind the live stream. You can read chat, but not write in it.
 - It doesn't sign in to Twitch, Kick or YouTube, so subscriber-only streams don't work.

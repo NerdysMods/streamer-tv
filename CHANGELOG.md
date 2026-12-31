@@ -1,5 +1,16 @@
 # What's new
 
+## 1.1.0 (December 31, 2026)
+
+**New**
+- **Drag channels into the order you want.** Grab the dots next to a streamer, move them, and press **Save order**. Then a message links you straight to the right page in Plex, where you press **Refresh Guide** once. If you saved a Plex token, even that happens by itself.
+- **Random order** for old streams and videos. It picks from their last 400 videos, remembers your place, and doesn't repeat one until you've seen them all. Set it for everyone in Settings, or for one streamer by clicking them.
+- An **Open Plex** button on the Add to Plex page, and clearer steps for switching on new channels.
+
+**Changed**
+- The list on the page is now always in channel order. Live streamers used to jump to the top.
+- Moving streamers around doesn't confuse Plex: each number keeps its place there, and only who's on it changes.
+
 ## 1.0.0 (December 31, 2026)
 
 The first public version. Tested with Plex Media Server and real streams from all three sites.
