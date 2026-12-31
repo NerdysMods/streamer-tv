@@ -118,7 +118,7 @@ function found(f, r) {
   draw();
 }
 function lists() {
-  const w = D.watching.length ? '<div class="head"><h2>Playing now</h2></div><div class="list">' + D.watching.map(x => '<div class="w"><div class="txt"><b>' + esc(x.name) + "</b><small>" + esc(x.playing) + (x.title ? ": " + esc(x.title) : "") + "</small><small>" + [x.size, x.mbps + " Mbps", dur(x.secs)].filter(Boolean).join(" \u00B7 ") + '</small></div><button type="button" class="btn" data-stop="' + x.id + '">Stop</button></div>').join("") + "</div>" : "";
+  const w = D.watching.length ? '<div class="head"><h2>Playing now</h2></div><div class="list">' + D.watching.map(x => '<div class="w"><div class="txt"><b>' + esc(x.name) + "</b><small>" + esc(x.playing) + (x.title ? ": " + esc(x.title) : "") + "</small><small>" + [x.size, x.mbps + " Mbps", dur(x.secs), x.chat === null ? "" : "chat held back " + x.chat + " s to match"].filter(Boolean).join(" \u00B7 ") + '</small></div><button type="button" class="btn" data-stop="' + x.id + '">Stop</button></div>').join("") + "</div>" : "";
   const l = [...D.channels].sort((a, b) => !!b.best - !!a.best || a.num - b.num), live = l.filter(c => c.best).length;
   const all = '<div class="head"><h2>Your streamers</h2>' + (l.length ? '<span class="dim">' + (live ? live + " of " + l.length + " live" : "nobody live right now") + "</span>" : "") + "</div>" + (l.length ? '<div class="list">' + l.map(c => {
     const v = c.live[c.best], bad = Object.keys(c.problems)[0];
@@ -156,17 +156,17 @@ function chatBox(el, look, back) {
   const l = { ...look }, slide = (n, label, min, max, unit) => "<label>" + label + ' <span class="dim" data-v="' + n + '"></span><input type="range" name="' + n + '" min="' + min + '" max="' + max + '" value="' + l[n] + '" data-u="' + unit + '"></label>';
   el.innerHTML = '<div class="stage">' + (back ? '<img src="' + esc(back) + '" alt="" referrerpolicy="no-referrer">' : "") + '<div class="talk" tabindex="0" role="group" aria-label="Chat. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><div class="say">' +
     TALK.map(t => '<p><b style="color:' + t[1] + '">' + t[0] + ":</b> " + esc(t[2]) + "</p>").join("") + '</div><i class="corner" title="Drag to change the size"></i></div><div class="wm" tabindex="0" role="group" aria-label="The site\'s name. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><span class="pill"><i></i>YouTube</span><i class="corner" title="Drag to change the size"></i></div></div><p class="dim" style="margin-top:8px">Drag things where you want them. Pull a corner to change the size.</p><div class="ifmark">' + slide("mo", "How solid the site\'s name is", 10, 100, "%") + '</div><div class="ifchat"><div class="acts spots">' +
-    Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Chat text size", 50, 250, "%") + slide("back", "Chat background", 0, 100, "%") + "</div>" +
+    Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Chat text size", 50, 250, "%") + slide("solid", "How solid the text is", 10, 100, "%") + slide("back", "Chat background", 0, 100, "%") + "</div>" +
     '<div class="pair"><label>Show chat from<select name="from">' + options({ same: "The site you're watching", all: "Every site they're live on" }, l.from) + '</select></label><label>Messages stay<select name="stay">' + options({ 0: "Until there's no room", 15: "15 seconds", 30: "30 seconds", 60: "1 minute" }, String(l.stay)) + "</select></label></div>" +
-    '<label>Hold chat back <span class="dim" data-v="delay"></span><input type="range" name="delay" min="0" max="40" value="' + l.delay + '" data-u=" seconds"><small>Plex is a bit behind the live stream. If chat reacts before you see it happen, raise this</small></label>' +
+    '<label>Chat timing <span class="dim" data-v="nudge"></span><input type="range" name="nudge" min="-20" max="30" value="' + l.nudge + '" data-u=""><small>Chat matches the video by itself. Slide right if chat still reacts too early, left if it\'s late</small></label>' +
     '<label class="tick"><input type="checkbox" name="clean"' + (l.clean ? " checked" : "") + "><span>Hide bots and !commands</span></label></div>";
   const st = $(".stage", el), t = $(".talk", el), wm = $(".wm", el), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r1 = v => Math.round(v * 10) / 10;
   const show = () => {
     l.w = r1(clamp(l.w, 10, 100)); l.h = r1(clamp(l.h, 10, 100)); l.x = r1(clamp(l.x, 0, Math.min(90, 100 - l.w))); l.y = r1(clamp(l.y, 0, Math.min(90, 100 - l.h)));
-    t.style.cssText = "left:" + l.x + "%;top:" + l.y + "%;width:" + l.w + "%;height:" + l.h + "%;font-size:" + Math.max(4, st.clientHeight * .024 * l.size / 100) + "px;--b:" + l.back / 100;
+    t.style.cssText = "left:" + l.x + "%;top:" + l.y + "%;width:" + l.w + "%;height:" + l.h + "%;font-size:" + Math.max(4, st.clientHeight * .024 * l.size / 100) + "px;--b:" + l.back / 100 + ";--t:" + l.solid / 100;
     l.ms = r1(clamp(l.ms, 2, 20)); wm.style.cssText = "font-size:" + st.clientHeight * l.ms / 100 * .62 + "px;height:" + l.ms + "%"; $(".pill", wm).style.opacity = l.mo / 100;
     l.mx = r1(clamp(l.mx, 0, Math.min(98, 100 - wm.offsetWidth / (st.clientWidth || 1) * 100))); l.my = r1(clamp(l.my, 0, Math.min(98, 100 - l.ms))); wm.style.left = l.mx + "%"; wm.style.top = l.my + "%";
-    $$("[data-v]", el).forEach(s => { const i = $('[name="' + s.dataset.v + '"]', el); s.textContent = i.value + i.dataset.u; });
+    $$("[data-v]", el).forEach(s => { const i = $('[name="' + s.dataset.v + '"]', el); s.textContent = i.name === "nudge" ? (+i.value ? Math.abs(i.value) + " seconds " + (i.value > 0 ? "later" : "earlier") : "automatic") : i.value + i.dataset.u; });
   };
   const grab = box => { box.onpointerdown = e => {
     if (e.button) return; e.preventDefault(); box.focus({ preventScroll: true });

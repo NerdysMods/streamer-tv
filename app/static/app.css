@@ -108,7 +108,7 @@ input[type=range] { padding: 0 !important; height: 26px; border: 0 !important; b
 .talk { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 5px; outline: 1px dashed rgb(255 255 255 / .75); cursor: move; touch-action: none; }
 .talk:focus-visible { outline: 2px solid var(--link); }
 .say { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: .45em; border-radius: .5em; background: rgb(10 12 16 / var(--b)); color: #f5f7fa; font-weight: 500; line-height: 1.45; text-shadow: 0 0 .15em #000, 0 0 .15em #000, 0 0 .15em #000; }
-.say p { flex: none; overflow-wrap: anywhere; margin-top: .28em; }
+.say p { flex: none; opacity: var(--t, 1); overflow-wrap: anywhere; margin-top: .28em; }
 .corner { position: absolute; right: -4px; bottom: -4px; width: 26px; height: 26px; cursor: nwse-resize; border-right: 4px solid #fff; border-bottom: 4px solid #fff; border-radius: 0 0 6px 0; filter: drop-shadow(0 0 2px #000); touch-action: none; }
 .wm { position: absolute; display: flex; outline: 1px dashed rgb(255 255 255 / .75); border-radius: 4px; cursor: move; touch-action: none; white-space: nowrap; }
 .wm:focus-visible { outline: 2px solid var(--link); }
