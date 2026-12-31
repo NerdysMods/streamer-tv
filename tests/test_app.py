@@ -2,7 +2,7 @@ import os, shutil, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
-from app import chat, guide, play, plans, sites, store, ts, watch, web  # noqa: E402
+from app import chat, guide, pieces, play, plans, series, sites, store, ts, watch, web  # noqa: E402
 
 UC = "UC" + "a" * 22
 
@@ -96,7 +96,10 @@ class Guide(Base):
         self.on(twitch=sites.live("Fun <now> \x07", time.time() - 100, "Chess"))
         d = guide.xmltv(self.c, self.w, self.p, "http://h:1").decode()
         x.parseString(d)
-        self.assertIn("LIVE: Fun &lt;now&gt;", d)
+        self.assertIn("<title>\u25cf LIVE: Fun &lt;now&gt;", d)
+        self.assertIn("<live/>", d)
+        for t, want in (("\U0001F534 LIVE! 24/7 couples", "24/7 couples"), ("[LIVE] chess", "chess"), ("LIVE - run", "run"), ("Live from New York",) * 2, ("live-coding",) * 2, ("LIVE!",) * 2):
+            self.assertEqual(guide.on_air(t), "\u25cf LIVE: " + want)
         self.on()
         self.c.update(offline="screen")
         self.assertNotIn("LIVE", guide.xmltv(self.c, self.w, self.p, "http://h:1").decode())
@@ -115,6 +118,60 @@ class Guide(Base):
             self.assertEqual(self.p.now(self.ch)["id"], "v0")
         finally:
             sites.videos = old
+
+    def test_pictures_plex_can_load(self):
+        """Plex won't load pictures from the home network, so they have to be the sites' own."""
+        asked, old = [], (sites.thumbnail, sites.videos)
+        self.c.update(posters=False)
+        sites.thumbnail = lambda v, on=False: asked.append((v, on)) or "https://t/%s%s.jpg" % (v, "_live" if on else "")
+        sites.videos = lambda c, count=40: [{"id": "vv", "site": "youtube", "url": "u", "title": "T", "secs": 900}]
+        g = lambda: guide.xmltv(self.c, self.w, self.p, "http://h:1").decode()
+        try:
+            self.assertIn('</display-name><icon src="http://h:1/img/aa.jpg"/>', g())
+            self.ch["image"] = "https://pics/a?x=1&y=2"
+            self.c.update(channels=[self.ch], offline="videos")
+            self.p.refresh(self.ch)
+            self.assertIn('</display-name><icon src="https://pics/a?x=1&amp;y=2"/>', g())
+            self.assertIn('<icon src="https://t/vv.jpg" width="1280" height="720"/>', g())
+            self.assertNotIn("http://h:1", g())
+            self.on(youtube=sites.live("Hi", time.time() - 100, video="ll"))
+            self.assertRegex(g(), r'src="https://t/ll_live\.jpg\?t=\d+" width')
+            self.on(kick=sites.live("Hi", time.time() - 100, pic="https://k/a?h=7"))
+            self.assertRegex(g(), r'src="https://k/a\?h=7&amp;t=\d+" width')
+            sites.thumbnail = lambda v, on=False: 1 / 0
+            self.on()
+            self.assertIn('<category>Video</category><icon src="https://pics/a', g())
+        finally:
+            sites.thumbnail, sites.videos = old
+
+    def test_posters(self):
+        import io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (320, 180), (0, 0, 200)).save(b, "PNG")
+        asked, old = [], sites.web
+
+        class R:
+            content = b.getvalue()
+
+            def raise_for_status(self): pass
+        sites.web = lambda: type("W", (), {"get": lambda s, u, timeout=0: asked.append(u) or R()})()
+        try:
+            self.assertEqual(sites.poster("https://i.ytimg.com/vi/x/maxresdefault.jpg", "?t=5"), "https://wsrv.nl/?url=https%3A%2F%2Fi.ytimg.com%2Fvi%2Fx%2Fmaxresdefault.jpg%3Ft%3D5&w=600&h=900&fit=contain&output=jpg&cbg=000052")
+            sites.poster("https://i.ytimg.com/vi/x/maxresdefault.jpg", "?t=6")
+            self.assertEqual(asked, ["https://i.ytimg.com/vi/x/mqdefault.jpg"])
+            self.on(kick=sites.live("Hi", time.time() - 100, pic="https://k/a?h=7"))
+            g = guide.xmltv(self.c, self.w, self.p, "http://h:1").decode()
+            self.assertRegex(g, r'<icon src="https://wsrv.nl/\?url=https%3A%2F%2Fk%2Fa%3Fh%3D7%26t%3D\d+&amp;w=600[^"]*" width="600" height="900"/>')
+            self.on(kick=sites.live("Hi", time.time() - 100, pic="https://web.kick.com/a"))
+            self.assertRegex(guide.xmltv(self.c, self.w, self.p, "http://h:1").decode(), r'<icon src="https://web.kick.com/a\?t=')
+            self.on(kick=sites.live("Hi", time.time() - 100, pic="https://k/a?h=7"))
+            sites.colors.clear()
+            sites.web = lambda: 1 / 0
+            self.assertRegex(guide.xmltv(self.c, self.w, self.p, "http://h:1").decode(), r'<icon src="https://k/a\?h=7&amp;t=\d+" width="1280"')
+        finally:
+            sites.web = old
+            sites.colors.clear()
 
     def test_only_shown_channels(self):
         self.assertEqual(guide.lineup(self.c, "http://h:1")[0]["URL"], "http://h:1/watch/aa")
@@ -259,6 +316,99 @@ class Shuffle(Base):
             sites.videos = was
 
 
+class Parts(Base):
+    def list(self, *titles):
+        return [{"id": "v%d" % (len(titles) - i), "site": "youtube", "url": "u%d" % i, "title": t, "secs": 1000} for i, t in enumerate(titles)]
+
+    def test_reads_titles(self):
+        for t, want in (("Dog Burglar | Part 3 | Adam's Law", ("dogburglaradamslaw", 3)), ("Mess & BS! | Part 6 of 6 | X", ("messbsx", 6)), ("Restoration! Part 17", ("restoration", 17)), ("Trip pt. 2", ("trip", 2)),
+                        ("Heist: Part Two", ("heist", 2)), ("Heist Part II", ("heist", 2)), ("Case [2/3]", ("case", 2)), ("Case (Part 3) FINALE", ("case", 3)), ("The best part of 2026", ("thebestpartof2026", None)), ("Part 2", ("part2", None)),
+                        ("KT #800 - A + B", ("kt800ab", None)), ("Party 3", ("party3", None)), ("Won 3/4 games", ("won34games", None))):
+            self.assertEqual(series.read(t), want, t)
+
+    def test_groups(self):
+        g = lambda *t: [[v["title"] for v in x] for x in series.group(self.list(*t))]
+        self.assertEqual(g("A | Part 3", "New", "A! | Part 2", "A | Part 1", "B Part 2", "B", "Old"), [["A | Part 1", "A! | Part 2", "A | Part 3"], ["New"], ["B", "B Part 2"], ["Old"]])
+        self.assertEqual(g("Q Part 2", "Q Part 1", "x", "Q Part 2", "Q Part 1"), [["Q Part 1", "Q Part 2"], ["x"], ["Q Part 1", "Q Part 2"]])
+        self.assertEqual(g("Same", "Same", "Same"), [["Same"]] * 3)
+
+    def test_plays_from_part_one_and_stays_with_the_episode(self):
+        was, l, asked = sites.videos, self.list("A | Part 3 | X", "A | Part 2 | X", "A | Part 1 | X", "B | Part 2 | X", "B | Part 1 | X", "Old"), []
+        sites.videos = lambda c, count=40: asked.append(count) or list(l)
+        title = lambda: self.p.now(self.ch)["title"]
+        try:
+            self.c.update(offline="videos")
+            self.p.refresh(self.ch)
+            self.assertEqual(title(), "A | Part 1 | X")
+            self.p.mark(self.ch, {**l[0], "start": 0}, 500, True)  # part 3 was half watched before this existed
+            self.assertEqual((title(), self.p.items(self.ch)[0]["waits"]), ("A | Part 1 | X", 0))
+            n = self.p.now(self.ch)
+            self.p.mark(self.ch, n, 10)
+            self.assertEqual([i["title"][:10] for i in self.p.items(self.ch)][:6], ["A | Part 1", "A | Part 2", "A | Part 3", "B | Part 1", "B | Part 2", "Old"])
+            l.insert(0, {"id": "new", "site": "youtube", "url": "n", "title": "Brand new", "secs": 900})
+            self.p.d["aa"].update(got=0, tried=0)
+            self.p.refresh(self.ch, 0)
+            self.assertEqual(self.p.after(self.ch, n)["title"], "A | Part 2 | X")  # not the new one yet
+            got = []
+            for _ in range(7):
+                n = self.p.now(self.ch)
+                got.append(n["title"][:10])
+                self.p.finish(self.ch, n)
+            self.assertEqual(got, ["A | Part 1", "A | Part 2", "A | Part 3", "Brand new", "B | Part 1", "B | Part 2", "Old"])
+            self.assertEqual(set(asked), {40})
+            self.c.update(resume=False)
+            self.p.refresh(self.ch)
+            self.assertEqual([i["title"][:10] for i in self.p.items(self.ch)][:7], ["Brand new", "A | Part 1", "A | Part 2", "A | Part 3", "B | Part 1", "B | Part 2", "Old"])
+            self.c.update(resume="random")
+            self.p.refresh(self.ch)
+            got = []
+            for _ in range(7):
+                n = self.p.now(self.ch)
+                got.append(n["title"][:10])
+                self.p.finish(self.ch, n)
+            i = got.index("A | Part 1")
+            self.assertEqual(got[i:i + 3], ["A | Part 1", "A | Part 2", "A | Part 3"])
+        finally:
+            sites.videos = was
+
+    def test_can_be_switched_off_for_one_channel(self):
+        was = sites.videos
+        sites.videos = lambda c, count=40: self.list("A | Part 3", "A | Part 2", "A | Part 1", "Old") if count == 40 else 1 / 0
+        try:
+            self.c.update(offline="videos")
+            for resume in (True, False):
+                self.c.update(resume=resume)
+                order = []
+                for parts in (True, False, True):
+                    self.ch["parts"] = None if parts else False
+                    self.c.update(channels=[self.ch])
+                    self.p.d.clear() if parts else None
+                    self.p.refresh(self.ch)
+                    n = self.p.now(self.ch)
+                    order.append([n["title"], self.p.after(self.ch, n)["title"]])
+                self.assertEqual(order[0], ["A | Part 1", "A | Part 2"])
+                self.assertEqual(order[1][1] if not resume else order[1], ["A | Part 3", "A | Part 2"] if resume else "A | Part 3")
+            self.c.update(parts=False, channels=[{**self.ch, "parts": True}])
+            self.assertTrue(self.c.usual(self.c.channel("aa"), "parts"))
+        finally:
+            sites.videos = was
+
+    def test_looks_further_back_for_part_one(self):
+        was, l, asked = sites.videos, self.list(*["H Part %d" % i for i in range(9, 0, -1)], "Old"), []
+        sites.videos = lambda c, count=40: asked.append(count) or l[:3 if count == 40 else 99]
+        try:
+            self.c.update(offline="videos")
+            self.p.refresh(self.ch)
+            self.assertEqual(self.p.now(self.ch)["title"], "H Part 1")
+            self.assertEqual([v["title"] for v in self.p.d["aa"]["list"]], [v["title"] for v in l[:9]])
+            self.p.d["aa"].update(got=0, tried=0, seen=["v10", "v2"])  # v10 is part 9, v2 is part 1
+            self.p.refresh(self.ch, 0)
+            self.assertEqual((asked, self.p.d["aa"]["seen"]), ([40, plans.MANY, 40], ["v2"]))
+            self.assertEqual(self.p.now(self.ch)["title"], "H Part 2")
+        finally:
+            sites.videos = was
+
+
 class Arrange(Base):
     def test_plex_keeps_its_places(self):
         a = web.App(self.c, self.w, self.p, self.pl, None)
@@ -273,7 +423,7 @@ class Arrange(Base):
         self.assertEqual([(x["GuideNumber"], x["URL"]) for x in after], before)
         self.assertEqual([x["GuideName"] for x in after], ["CC", "AA", "BB"])
         self.assertEqual(self.c.place("aa")["id"], "cc")
-        self.assertIn('<channel id="streamer.aa"><display-name>CC</display-name><display-name>101</display-name><icon src="http://h/img/cc.jpg"/>', guide.xmltv(self.c, self.w, self.p, "http://h").decode())
+        self.assertIn('<channel id="streamer.aa"><display-name>CC</display-name><display-name>101</display-name><icon src="https://x/cc"/>', guide.xmltv(self.c, self.w, self.p, "http://h").decode())
         for bad in (None, ["aa"], ["aa", "bb", "bb"], ["aa", "bb", "dd"], [1, 2, 3]):
             self.assertRaises(web.Bad, a.arrange, bad)
         self.w.check_now = lambda *x, **k: None
@@ -496,6 +646,94 @@ class Playing(Base):
         n = []
         s.still("Offline right now", lambda: n.append(1) or len(n) > 3)
         self.assertTrue(got)
+
+
+class PiecesOfVideo(unittest.TestCase):
+    def setUp(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        me, self.data, self.asked, self.shut, self.whole = self, os.urandom(9_000_000), [], 0, False
+
+        class YouTube(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_GET(self):
+                a, b = (int(x) for x in self.headers["Range"][6:].split("-"))
+                me.asked.append((a, b - a + 1))
+                if time.time() < me.shut:
+                    return self.send_error(403)
+                d = me.data if me.whole else me.data[a:b + 1]
+                self.send_response(200 if me.whole else 206)
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (a, a + len(d) - 1, len(me.data)))
+                self.send_header("Content-Length", str(len(d)))
+                self.end_headers()
+                self.wfile.write(d)
+        self.y = ThreadingHTTPServer(("127.0.0.1", 0), YouTube)
+        threading.Thread(target=self.y.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d/v" % self.y.server_address[1]
+        self.was, pieces.fits = pieces.fits, lambda u: True
+
+    def tearDown(self):
+        pieces.fits = self.was
+        self.y.shutdown()
+        self.y.server_close()
+
+    def test_only_youtubes_videos(self):
+        self.assertTrue(self.was("https://rr3---sn-x.googlevideo.com/videoplayback?a=1"))
+        for u in ("https://googlevideo.com.evil.example/x", "http://rr3.googlevideo.com/x", "https://usher.ttvnw.net/vod/1.m3u8", "http://192.168.1.1/"):
+            self.assertFalse(self.was(u))
+
+    def test_same_bytes_in_small_pieces(self):
+        import requests
+        u = pieces.local(self.url)
+        self.assertTrue(u.startswith("http://127.0.0.1:"))
+        r = requests.get(u, headers={"Range": "bytes=1234567-"})
+        self.assertEqual((r.status_code, r.headers["Content-Range"]), (206, "bytes 1234567-8999999/9000000"))
+        self.assertEqual(r.content, self.data[1234567:])
+        self.assertEqual(self.asked[0], (1234567, pieces.FIRST))
+        self.assertLessEqual(max(n for _, n in self.asked), pieces.MOST)
+        self.assertEqual(requests.get(u).content, self.data)
+        self.assertEqual(requests.get(u.rsplit("/", 1)[0] + "/nope").status_code, 404)
+
+    def test_waits_until_youtube_opens_it(self):
+        import requests
+        self.shut = time.time() + 1.2
+        self.assertEqual(requests.get(pieces.local(self.url)).content, self.data)
+        was, pieces.PATIENCE, self.shut = pieces.PATIENCE, .5, time.time() + 60
+        try:
+            self.assertEqual(requests.get(pieces.local(self.url)).status_code, 403)
+        finally:
+            pieces.PATIENCE = was
+
+    def test_goes_around_when_it_has_no_pieces(self):
+        import requests
+        self.whole = True
+        self.assertEqual(requests.get(pieces.local(self.url), allow_redirects=False).headers["Location"], self.url)
+
+
+class Ready(Base):
+    def test_first_videos_are_asked_early(self):
+        old, asked = (sites.videos, play.video_urls), []
+        sites.videos = lambda c, count=40: [{"id": "v%d" % i, "site": "youtube", "url": "u%d" % i, "title": "T", "secs": 900} for i in range(3)]
+        play.video_urls = lambda u, q: asked.append(u) or (900, None, ["x%d" % len(asked)])
+        try:
+            self.c.update(offline="videos")
+            self.p.refresh(self.ch)
+            job = self.pl._missing({})
+            self.assertEqual(job[0], self.p.now(self.ch)["url"])
+            self.assertIsNone(self.pl._missing({job: time.time()}))
+            self.pl._renew(*job)
+            self.assertIsNone(self.pl._missing({}))
+            self.assertEqual((self.pl._ask(*job)["v"][2], asked), (["x1"], [job[0]]))
+            self.pl.cache[job]["t"] -= play.RENEW + 1
+            self.assertEqual(self.pl._missing({}), job)
+            self.pl._renew(*job)
+            self.assertEqual(self.pl._ask(*job)["v"][2], ["x2"])
+            self.pl.cache.clear()
+            self.on(twitch=sites.live("Hi", time.time()))
+            self.assertIsNone(self.pl._missing({}))
+        finally:
+            sites.videos, play.video_urls = old
 
 
 class Clock(unittest.TestCase):
