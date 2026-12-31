@@ -35,6 +35,7 @@ async function busy(btn, words, job) {
   try { await job(); } catch (e) { if (err) err.textContent = e.message; else toast(e.message, true); }
   btn.disabled = false; btn.textContent = old;
 }
+const low = t => t[0].toLowerCase() + t.slice(1);
 const plain = t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const pic = (name, url) => '<span class="pic" aria-hidden="true">' + esc((name || "?")[0].toUpperCase()) + (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : "") + "</span>";
 document.addEventListener("error", e => { if (e.target.tagName === "IMG" && e.target.closest(".pic")) e.target.remove(); }, true);
@@ -210,8 +211,8 @@ function edit(c) {
   m.className = "modal"; m.innerHTML = '<form class="box" role="dialog" aria-label="' + esc(c.name) + '"><div class="top' + (c.best ? " on" : "") + '">' + pic(c.name, c.image && "/img/" + c.id + ".jpg") + "<div><h2>" + esc(c.name) + '</h2><small>Channel ' + c.num + '</small></div><button type="button" class="btn quiet x" aria-label="Close">Close</button></div>' +
     '<div class="two"><label>Name<input name="name" maxlength="60" value="' + esc(c.name) + '" required></label><label>Channel<input name="num" type="number" min="1" max="9999" value="' + c.num + '" required></label></div>' +
     SITES.map(s => "<label>" + NAME[s] + '<input name="' + s + '" value="' + esc(LINK[s](c)) + '" placeholder="Not used" autocomplete="off" spellcheck="false"></label>').join("") +
-    '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + QUALITY[S.quality].toLowerCase() + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
-    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + OFFLINE[S.offline].toLowerCase() + ")", ...OFFLINE, extra: "Play another YouTube channel" }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label><div class="second" hidden></div><label class="res1" hidden>Order<select name="resume">' + options({ "": "Usual (" + RESUME[S.resume ? "yes" : "no"].toLowerCase() + ")", ...RESUME }, c.resume === null ? "" : c.resume ? "yes" : "no") + "</select></label>" +
+    '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + low(QUALITY[S.quality]) + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
+    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + low(OFFLINE[S.offline]) + ")", ...OFFLINE, extra: "Play another YouTube channel" }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label><div class="second" hidden></div><label class="res1" hidden>Order<select name="resume">' + options({ "": "Usual (" + low(RESUME[S.resume ? "yes" : "no"]) + ")", ...RESUME }, c.resume === null ? "" : c.resume ? "yes" : "no") + "</select></label>" +
     '<fieldset><legend>Which site to use when they\'re live on more than one</legend><label class="tick"><input type="checkbox" name="same"' + (c.order ? "" : " checked") + '><span>Usual order (' + S.order.map(s => NAME[s]).join(", ") + ')</span></label><div class="ord"' + (c.order ? "" : " hidden") + "></div></fieldset>" +
     '<div class="pair"><label>Chat over the stream<select name="chat">' + onoff(S.chat, c.chat) + '</select></label><label>Show which site it\'s from<select name="mark">' + onoff(S.mark, c.mark) + '</select></label></div>' +
     '<label class="tick ownt"><input type="checkbox" name="own"' + (c.look ? " checked" : "") + '><span>Different spot and size for this streamer</span></label><div class="own" hidden></div>' +
@@ -275,9 +276,9 @@ function settings(el) {
 function plexPage(el) {
   const code = t => '<div class="code"><span>' + esc(t) + '</span><button type="button" class="btn" data-copy="' + esc(t) + '">Copy</button></div>', http = "http://" + location.host;
   el.innerHTML = '<div class="card"><h2>Add it to Plex</h2><p class="dim">You do this once. It needs Plex Pass.</p><ol>' +
-    "<li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>, and press <b>Set Up Plex DVR</b>. If you already have a tuner there, add another one.</li>" +
-    "<li>If Streamer TV isn't in the list, choose to enter the address by hand and paste this:" + code(location.host) + "</li>" +
-    "<li>When it asks for your postal code, choose <b>Have an XMLTV guide on your server?</b> instead and paste this:" + code(http + "/guide.xml") + "</li><li>Check that each channel is matched to its own name, then continue.</li></ol></div>" +
+    "<li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>, and press <b>Set Up Plex Tuner</b>. If you already have a tuner there, add another one.</li>" +
+    "<li>If Streamer TV isn't in the list, press <b>Don't see your HDHomeRun device?</b>, paste this and press <b>Connect</b>:" + code(location.host) + "</li>" +
+    "<li>Leave the postal code empty. Press <b>Have an XMLTV guide on your server?</b> and paste this:" + code(http + "/guide.xml") + "</li><li>Check that each channel is matched to its own name, then continue.</li></ol></div>" +
     '<div class="card"><h2>After you add a new streamer</h2><p class="dim">Plex only looks for new channels when asked. In <b>Live TV &amp; DVR</b>, open the Streamer TV tuner\'s channels, press <b>Scan Channels</b>, and tick the new one.</p></div>' +
     '<p class="dim" style="margin-top:14px">' + (D.seen_plex ? "Something last read the channel list " + dur(Math.max(1, D.now - D.seen_plex)) + " ago." : "Plex hasn't looked at Streamer TV since it last started.") + "</p>";
 }
