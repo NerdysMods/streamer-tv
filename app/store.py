@@ -17,7 +17,8 @@ DEFAULTS = {
     "order": list(SITES),      # which site to use when a streamer is live on more than one
     "quality": "1080p60",      # the highest quality to use
     "offline": "auto",         # auto: their YouTube videos, or old streams if there are none. screen: an "offline" picture. streams or videos: only that
-    "resume": True,            # old streams and videos: pick up where you left off. False: a schedule that keeps going, like real TV
+    "plex_at": "",             # where Plex last asked from, to make a link to it
+    "resume": True,            # old streams and videos: pick up where you left off. "random": the same, in any order. False: a schedule that keeps going, like real TV
     "sponsors": True,          # skip the parts of videos that SponsorBlock's users marked as sponsors
     "max": 3,                  # streams at once
     "chat": False,             # show chat over live streams
@@ -27,7 +28,8 @@ DEFAULTS = {
     "ntfy": {"on": False, "url": "", "token": ""},
 }
 # None means "same as the usual setting"
-CHANNEL = {"id": "", "num": 0, "name": "", "image": "", "youtube": "", "handle": "", "twitch": "", "kick": "",
+# slot: the place Plex knows. It belongs to the number, not to the streamer, so moving streamers around doesn't confuse Plex
+CHANNEL = {"id": "", "slot": "", "num": 0, "name": "", "image": "", "youtube": "", "handle": "", "twitch": "", "kick": "",
            "extra": "", "extra_name": "", "extra_handle": "",  # another YouTube channel to play while they're offline
            "order": None, "quality": None, "offline": None, "resume": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
 
@@ -67,7 +69,7 @@ def _merge(base, extra):
 class Config:
     def __init__(self):
         self.d = _merge(DEFAULTS, read_json("config.json", {}))
-        self.d["channels"] = [{**CHANNEL, **c} for c in self.d["channels"]]
+        self.d["channels"] = [{**CHANNEL, **c, "slot": c.get("slot") or c["id"]} for c in self.d["channels"]]
         if not self.d["device"]:
             self.d["device"] = "7" + secrets.token_hex(4)[:7].upper()
             self.save()
@@ -87,6 +89,11 @@ class Config:
     def channel(self, cid):
         with LOCK:
             return next((dict(c) for c in self.d["channels"] if c["id"] == cid), None)
+
+    def place(self, slot):
+        """Who is on this place now?"""
+        with LOCK:
+            return next((dict(c) for c in self.d["channels"] if (c.get("slot") or c["id"]) == slot), None)
 
     def usual(self, c, key):
         """A channel's own setting, or the usual one. A site order keeps only the sites the streamer has."""

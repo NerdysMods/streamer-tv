@@ -120,7 +120,7 @@ class App:
             raise Bad("That's a lot of streamers. 200 is the most")
         n = {**store.CHANNEL, **(old or {"id": secrets.token_hex(4)})}
         for k in store.CHANNEL:
-            if k in b and k != "id":
+            if k in b and k not in ("id", "slot"):
                 n[k] = b[k]
         n["name"] = re.sub(r"\s+", " ", str(n["name"])).strip()[:60]
         if not n["name"]:
@@ -146,13 +146,30 @@ class App:
         if n["offline"] == "extra" and not n["extra"]:
             raise Bad("Pick the other channel to play while they're offline")
         for k in ("chat", "mark", "resume"):
-            n[k] = None if n[k] is None else n[k] is True
+            n[k] = n[k] if n[k] is None or k == "resume" and n[k] == "random" else n[k] is True
         n["verified"] = n["verified"] is True
         n["notify"], n["on"] = bool(n["notify"]), bool(n["on"])
+        n["slot"] = n["slot"] or n["id"]
         c["channels"] = [n if x["id"] == n["id"] else x for x in c["channels"]] + ([] if old else [n])
         self.config.update(channels=c["channels"])
         threading.Thread(target=self._after, args=(n,), daemon=True).start()
         return n["id"]
+
+    def arrange(self, ids):
+        """Put the streamers in this order. The numbers stay, and so does what Plex knows about each number."""
+        with store.LOCK:
+            l = {x["id"]: x for x in self.config.get()["channels"]}
+            if not isinstance(ids, list) or len(ids) != len(l) or not all(isinstance(i, str) for i in ids) or set(ids) != set(l):
+                raise Bad("The list changed in the meantime. Try again")
+            places = sorted((x["num"], x["slot"]) for x in l.values())
+            self.config.update(channels=[{**l[i], "num": n, "slot": s} for i, (n, s) in zip(ids, places)])
+        c, done = self.config.get(), False
+        if c["plex"]["token"]:
+            try:
+                done = plex.reload_guide(c)
+            except Exception as e:
+                print("plex:", str(e)[:200], flush=True)
+        return {"done": done, "link": "" if done else plex.find(c)}
 
     def _after(self, n):
         self.watch.check_now(n["id"], age=0 if not self.watch.known(n["id"]) else 15)
@@ -179,7 +196,7 @@ class App:
             new["sponsors"] = b["sponsors"] is True
         for k in ("chat", "mark", "resume"):
             if k in b:
-                new[k] = b[k] is True
+                new[k] = "random" if k == "resume" and b[k] == "random" else b[k] is True
         if "look" in b:
             new["look"] = chat_look(b["look"])
         if "max" in b:
@@ -263,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             if p.startswith("/static/") and p[8:] in a.files:
                 return self.reply(200, *a.files[p[8:]])
             # For Plex. These are open, because Plex can't sign in
+            if p in ("/discover.json", "/lineup.json", "/guide.xml") or p.startswith("/watch/"):
+                self.from_plex()
             if p == "/discover.json":
                 a.seen_plex = time.time()
                 b = self.base()
@@ -293,6 +312,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(401, {"error": "Please sign in"})
                 if p == "/api/data":
                     return self.reply(200, a.data(), extra=self.renewed())
+                if p == "/api/plex/where":
+                    return self.reply(200, {"link": plex.find(a.config.get())})
                 if p == "/api/devices":
                     return self.reply(200, {"count": a.sessions.count(), **a.sessions.get(self.token())})
             return self.reply(404, {"error": "Not found"})
@@ -306,8 +327,14 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def stream(self, cid):
-        a, c = self.app, self.app.config.channel(cid)
+    def from_plex(self):
+        """Browsers can look at these too, so only remember programs."""
+        ip = self.client_address[0]
+        if "Mozilla" not in self.headers.get("User-Agent", "") and ip not in ("127.0.0.1", "::1", self.app.config.d["plex_at"]):
+            self.app.config.update(plex_at=ip)
+
+    def stream(self, slot):
+        a, c = self.app, self.app.config.place(slot)
         if not c or not c["on"]:
             return self.reply(404, {"error": "No such channel"})
         self.close_connection = True
@@ -391,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, a.find(b.get("text")))
             if p == "/api/channel":
                 return self.reply(200, {"id": a.save_channel(b)})
+            if p == "/api/arrange":
+                return self.reply(200, a.arrange(b.get("ids")))
             if p == "/api/remove":
                 a.config.update(channels=[c for c in a.config.get()["channels"] if c["id"] != b.get("id")])
                 a.watch.changed.set()
@@ -435,6 +464,9 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
+
+    def handle_error(self, request, client):  # somebody hung up, which happens all day and is not worth a page of log
+        pass
 
 
 def serve(app, port):

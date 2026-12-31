@@ -1,4 +1,5 @@
 """What this needs from Plex, if you gave it a token: reload the guide and pick up new channels."""
+import re
 import requests
 
 
@@ -16,6 +17,19 @@ def ask(conf, method, path, **params):
         return r.json().get("MediaContainer", {})
     except ValueError:
         return {}
+
+
+def find(conf):
+    """Plex's settings page for live TV, or "" if it isn't known where Plex is. Needs no token."""
+    for base in filter(None, (conf["plex"]["url"].rstrip("/"), conf["plex_at"] and "http://%s:32400" % conf["plex_at"])):
+        try:
+            r = requests.get(base + "/identity", headers={"Accept": "application/json"}, timeout=4)
+            me = r.json()["MediaContainer"]["machineIdentifier"]
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            continue
+        if re.fullmatch(r"\w{8,80}", str(me)):
+            return "%s/web/index.html#!/settings/server/%s/manage/dvr" % (base, me)
+    return ""
 
 
 def ours(conf):

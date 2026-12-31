@@ -2,10 +2,11 @@
 
 Two ways: a clock that keeps going like real TV, or a queue that waits for you. The queue plays the newest one you
 haven't seen, remembers where you stopped, and lets you finish that before anything newer comes on."""
-import threading, time
+import hashlib, os, threading, time
 from . import sites, store
 
 AHEAD, FRESH, SOON = 30 * 3600, 3600, 600
+MANY = 400  # how far back random goes
 
 
 class Plans:
@@ -21,23 +22,26 @@ class Plans:
 
     def source(self, ch):
         """Changes whenever the schedule has to be made again."""
-        return repr([self.config.usual(ch, "offline"), self.config.usual(ch, "order"), ch["youtube"], ch["twitch"], ch["kick"], ch["extra"]])
+        return repr([self.config.usual(ch, "offline"), self.config.usual(ch, "order"), ch["youtube"], ch["twitch"], ch["kick"], ch["extra"]] + (["random"] if self.mixed(ch) else []))
+
+    def mixed(self, ch):
+        return self.config.usual(ch, "resume") == "random"
 
     def ask(self, ch):
-        how = self.config.usual(ch, "offline")
+        how, more = self.config.usual(ch, "offline"), {"count": MANY} if self.mixed(ch) else {}
         if how in ("videos", "extra"):
-            return sites.videos(ch["youtube" if how == "videos" else "extra"])
+            return sites.videos(ch["youtube" if how == "videos" else "extra"], **more)
         err = None
         if how == "auto" and ch["youtube"]:
             try:
-                l = sites.videos(ch["youtube"])
+                l = sites.videos(ch["youtube"], **more)
                 if l:
                     return l
             except Exception as e:
                 err = e
         for s in self.config.usual(ch, "order"):
             try:
-                l = sites.streams(s, ch[s])
+                l = sites.streams(s, ch[s], **({"count": 60} if more else {}))
                 if l:
                     return [{**v, "old": True} for v in l]
             except Exception as e:
@@ -52,11 +56,13 @@ class Plans:
     def refresh(self, ch, age=FRESH):
         """Ask YouTube for the newest videos every few hours, and keep the schedule filled a day ahead."""
         cid, now = ch["id"], time.time()
+        if self.mixed(ch):
+            age = max(age, 6 * 3600)  # a long list, and new ones don't go first anyway
         with self.lock:
             p = self.d.get(cid)
             src = self.source(ch)
             if not p or p.get("src") != src:
-                p = self.d[cid] = {"src": src, "got": 0, "tried": 0, "list": [], "items": [], "done": (p or {}).get("done", []), "seen": (p or {}).get("seen", []), "at": (p or {}).get("at")}
+                p = self.d[cid] = {"src": src, "got": 0, "tried": 0, "list": [], "items": [], "done": (p or {}).get("done", []), "seen": (p or {}).get("seen", []), "at": (p or {}).get("at"), "mix": os.urandom(4).hex() if self.mixed(ch) else ""}
             ask = now - p["got"] > age and now - p.get("tried", 0) > min(age, 300) and cid not in self.busy
             if ask:
                 self.busy.add(cid)
@@ -102,9 +108,14 @@ class Plans:
 
     # The queue
 
+    @staticmethod
+    def _line(p):
+        """All videos in the order they'd play: newest first, or shuffled in a way that stays the same until all were seen."""
+        return sorted(p["list"], key=lambda v: hashlib.sha1((p["mix"] + v["id"]).encode()).digest()) if p.get("mix") else p["list"]
+
     def _next(self, p, but=()):
-        """The newest one that wasn't watched yet. Once everything was, it starts over."""
-        good = [v for v in p["list"] if v["id"] not in self.bad and v["id"] not in but]
+        """The first one that wasn't watched yet. Once everything was, it starts over."""
+        good = [v for v in self._line(p) if v["id"] not in self.bad and v["id"] not in but]
         seen = set(p.get("seen", []))
         return next((v for v in good if v["id"] not in seen), good[0] if good else None)
 
@@ -144,7 +155,10 @@ class Plans:
             if p and self.queue(ch):
                 seen = [i for i in p.get("seen", []) if i != item["id"]] + [item["id"]]
                 ids = {v["id"] for v in p["list"]}
-                p["seen"] = [] if ids and ids <= set(seen) else seen[-500:]
+                if ids and ids <= set(seen):  # that was all of them, so start over
+                    seen = [item["id"]] if p.get("mix") and len(ids) > 1 else []
+                    p["mix"] = os.urandom(4).hex() if p.get("mix") else ""
+                p["seen"] = seen[-500:]
                 p["at"] = None
                 store.write_json("plans.json", self.d)
 
@@ -161,7 +175,7 @@ class Plans:
             out.append({"start": t, **v})
             t += v["secs"]
             but.append(v["id"])
-            rest = [x for x in p["list"] if x["id"] not in self.bad and x["id"] not in but]
+            rest = [x for x in self._line(p) if x["id"] not in self.bad and x["id"] not in but]
             v = next((x for x in rest if x["id"] not in p.get("seen", [])), rest[0] if rest else None)
         return out
 

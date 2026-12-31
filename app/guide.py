@@ -11,7 +11,7 @@ def escape(t):
 
 
 def lineup(config, base):
-    return [{"GuideNumber": str(c["num"]), "GuideName": c["name"], "HD": 1, "VideoCodec": "H264", "AudioCodec": "AAC", "URL": "%s/watch/%s" % (base, c["id"])}
+    return [{"GuideNumber": str(c["num"]), "GuideName": c["name"], "HD": 1, "VideoCodec": "H264", "AudioCodec": "AAC", "URL": "%s/watch/%s" % (base, c.get("slot") or c["id"])}
             for c in sorted(config.get()["channels"], key=lambda c: c["num"]) if c["on"]]
 
 
@@ -60,10 +60,10 @@ def xmltv(config, watch, plans, base):
     chans = sorted([c for c in config.get()["channels"] if c["on"]], key=lambda c: c["num"])
     x = ['<?xml version="1.0" encoding="UTF-8"?>', '<tv generator-info-name="Streamer TV">']
     for c in chans:
-        x.append('<channel id="streamer.%s"><display-name>%s</display-name><display-name>%d</display-name><icon src=%s/></channel>' % (c["id"], escape(c["name"]), c["num"], quoteattr("%s/img/%s.jpg" % (base, c["id"]))))
+        x.append('<channel id="streamer.%s"><display-name>%s</display-name><display-name>%d</display-name><icon src=%s/></channel>' % (c.get("slot") or c["id"], escape(c["name"]), c["num"], quoteattr("%s/img/%s.jpg" % (base, c["id"]))))
     for c in chans:
         for a, b, title, sub, text, cat in shows(config, watch, plans, c):
             x.append('<programme start="%s" stop="%s" channel="streamer.%s"><title>%s</title>%s<desc>%s</desc><category>%s</category><icon src=%s/>%s</programme>' % (
-                _t(a), _t(b), c["id"], escape(title), "<sub-title>%s</sub-title>" % escape(sub) if sub else "", escape(text), escape(cat), quoteattr("%s/img/%s.jpg" % (base, c["id"])), "<live/>" if title.startswith("LIVE: ") else ""))
+                _t(a), _t(b), c.get("slot") or c["id"], escape(title), "<sub-title>%s</sub-title>" % escape(sub) if sub else "", escape(text), escape(cat), quoteattr("%s/img/%s.jpg" % (base, c["id"])), "<live/>" if title.startswith("LIVE: ") else ""))
     x.append("</tv>")
     return "\n".join(x).encode("utf-8", "xmlcharrefreplace")
