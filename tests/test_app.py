@@ -1,4 +1,5 @@
 import os, shutil, sys, tempfile, time, unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 from app import chat, guide, play, plans, sites, store, ts, watch, web  # noqa: E402
@@ -283,6 +284,60 @@ class Arrange(Base):
         self.c.d["channels"] = [{k: v for k, v in self.ch.items() if k != "slot"}]
         self.c.save()
         self.assertEqual(store.Config().place("aa")["name"], "Paula & Co")
+
+
+class ConnectPlex(Base):
+    def setUp(self):
+        super().setUp()
+        from fake_plex import Plex
+        self.x = Plex(self.c.d["device"])
+        self.was, web.plex.PINS = web.plex.PINS, self.x.url + "/pins"
+        self.a = web.App(self.c, self.w, self.p, self.pl, None)
+        self.c.update(channels=[{**self.ch, "id": i, "slot": i, "num": n, "on": on} for i, n, on in (("aa", 101, True), ("bb", 105, True), ("cc", 107, False))])
+
+    def tearDown(self):
+        web.plex.PINS = self.was
+        self.x.close()
+        super().tearDown()
+
+    def connect(self):
+        self.a.plex_connect({"url": self.x.url})
+        self.x.approved = True
+        return self.a.plex_check()
+
+    def test_sign_in_switches_channels_on(self):
+        u = self.a.plex_connect({"url": self.x.url})["url"]
+        self.assertTrue(u.startswith("https://app.plex.tv/auth#?") and "code=abc" in u)
+        self.assertEqual(self.a.plex_check(), {"state": "waiting"})
+        self.assertFalse(self.c.get()["plex"]["token"])
+        self.x.approved, self.x.on = True, {"101": "streamer.aa"}
+        self.assertEqual(self.a.plex_check(), {"state": "done", "done": True, "err": "", "link": ""})
+        self.assertEqual(self.x.on, {"101": "streamer.aa", "105": "streamer.bb"})
+        self.assertEqual(self.x.count("POST", "reloadGuide"), 1)
+        self.assertFalse(self.c.get()["plex_stale"])
+        self.assertRaises(web.Bad, self.a.plex_check)
+
+    def test_only_sends_the_list_when_it_changed(self):
+        self.connect()
+        self.a.tell_plex(); self.a.arrange(["bb", "aa", "cc"])
+        self.assertEqual((self.x.count("PUT", "channelmap"), self.x.count("POST", "reloadGuide")), (1, 3))
+        self.assertEqual(self.x.on, {"101": "streamer.aa", "105": "streamer.bb"})
+        c = self.c.get()["channels"]
+        for h in c:
+            h["on"] = h["num"] != 101
+        self.c.update(channels=c)
+        self.a.tell_plex()
+        self.assertEqual(self.x.on, {"105": "streamer.bb", "107": "streamer.cc"})
+
+    def test_when_it_cannot(self):
+        self.assertFalse(self.a.tell_plex()["done"])
+        self.assertTrue(self.c.get()["plex_stale"])
+        self.x.added = False
+        self.assertEqual(self.connect()["err"], "Streamer TV isn't added in Plex yet")
+        self.assertTrue(self.c.get()["plex_stale"])
+        self.x.key = "another"
+        self.assertIn("account that owns", self.a.tell_plex()["err"])
+        self.assertRaises(web.Bad, self.a.plex_connect, {"url": "http://127.0.0.1:9"})
 
 
 class SecondChannel(Base):
