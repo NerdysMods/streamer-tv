@@ -1,5 +1,10 @@
 # What's new
 
+## 1.2.1 (December 31, 2026)
+
+**Fixed**
+- Changing **Streams at once** now reaches Plex by itself when Plex is connected. Plex used to keep the number from the day you added the tuner, so it could refuse an extra channel even though Streamer TV allowed it.
+
 ## 1.2.0 (December 31, 2026)
 
 **New**
