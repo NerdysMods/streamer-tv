@@ -1,6 +1,7 @@
 """Asks Twitch, Kick and YouTube who is live. Nothing here needs an account."""
-import html, json, math, re, subprocess, threading, time
+import html, io, json, math, re, subprocess, threading, time
 from datetime import datetime, timezone
+from urllib.parse import quote
 import requests
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Accept-Language": "en"}
@@ -20,7 +21,7 @@ def web():
     return local.s
 
 
-thumbs = {}
+thumbs, colors = {}, {}
 
 
 def when(text):
@@ -298,6 +299,26 @@ def thumbnail(video, on=False):
         if len(thumbs) > 3000:
             thumbs.pop(next(iter(thumbs)))
     return thumbs[video, on]
+
+
+def poster(url, now=""):
+    """The address of the same picture in the shape of a poster, whole, on a color that goes with it. Plex cuts off the sides of wide
+    ones, and it only loads pictures from the internet, so wsrv.nl makes them. now is added for pictures that keep changing."""
+    if url not in colors:
+        from PIL import Image
+        r = web().get(url.replace("/maxresdefault", "/mqdefault").replace("-1280x720.jpg", "-320x180.jpg"), timeout=6)  # a small one will do for the color
+        r.raise_for_status()
+        total, sum_ = 0, [0, 0, 0]
+        with Image.open(io.BytesIO(r.content)) as im:
+            raw = im.convert("RGB").resize((32, 18)).tobytes()
+            for p in (raw[i:i + 3] for i in range(0, len(raw), 3)):
+                w = ((max(p) - min(p)) / 255) ** 2 + .0005  # strong colors count most
+                total, sum_ = total + w, [a + b * w for a, b in zip(sum_, p)]
+        k = 82 / max(1, max(sum_) / total)
+        colors[url] = "%02x%02x%02x" % tuple(min(255, int(a / total * k)) for a in sum_)
+        if len(colors) > 3000:
+            colors.pop(next(iter(colors)))
+    return "https://wsrv.nl/?url=" + quote(url + now, safe="") + "&w=600&h=900&fit=contain&output=jpg&cbg=" + colors[url]
 
 
 def sponsors(video):

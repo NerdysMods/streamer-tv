@@ -64,7 +64,7 @@ class App:
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
                           "now": now[0][2] if now else "", "waits": next((i["waits"] for i in mine if "waits" in i), None), "old": bool(mine and mine[0].get("old")), "problems": self.watch.problems(x["id"])})
         return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent, "stale": c["plex_stale"],
-                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "resume": c["resume"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": plex.base(c), "set": bool(c["plex"]["token"])},
+                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "posters": c["posters"], "resume": c["resume"], "parts": c["parts"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": plex.base(c), "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
 
     def find(self, text):
@@ -145,7 +145,7 @@ class App:
         n["extra_name"] = str(n["extra_name"])[:60]
         if n["offline"] == "extra" and not n["extra"]:
             raise Bad("Pick the other channel to play while they're offline")
-        for k in ("chat", "mark", "resume"):
+        for k in ("chat", "mark", "resume", "parts"):
             n[k] = n[k] if n[k] is None or k == "resume" and n[k] == "random" else n[k] is True
         n["verified"] = n["verified"] is True
         n["notify"], n["on"] = bool(n["notify"]), bool(n["on"])
@@ -245,7 +245,11 @@ class App:
             new["offline"] = b["offline"]
         if "sponsors" in b:
             new["sponsors"] = b["sponsors"] is True
-        for k in ("chat", "mark", "resume"):
+        if "posters" in b:
+            new["posters"] = b["posters"] is True
+            if new["posters"] != c["posters"]:
+                self.watch.changed.set()
+        for k in ("chat", "mark", "resume", "parts"):
             if k in b:
                 new[k] = "random" if k == "resume" and b[k] == "random" else b[k] is True
         if "look" in b:

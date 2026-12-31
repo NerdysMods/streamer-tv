@@ -1,9 +1,10 @@
 """Plays a channel for as long as someone watches it. Nothing here runs until Plex asks for a channel."""
 import json, os, queue, re, shutil, signal, subprocess, threading, time
-from . import chat, screens, sites, store, ts
+from . import chat, pieces, screens, sites, store, ts
 
 LEAD = 5            # seconds of video to stay ahead, so a short hiccup doesn't show
 OFFLINE_MAX = 3 * 3600
+GOOD, RENEW = 4 * 3600, 3 * 3600  # seconds that the address of a video is used, and when to ask for a new one
 
 
 class Gone(Exception):
@@ -315,7 +316,7 @@ def video_source(urls, a, b, look=None, size=None, item=None):
         r, w = os.pipe()
     cmd = ["ffmpeg", "-hide_banner", "-v", "error"]
     for u in urls:
-        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-readrate", "1", "-readrate_initial_burst", "12", "-ss", "%.2f" % a, "-i", u]
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-readrate", "1", "-readrate_initial_burst", "12", "-ss", "%.2f" % a, "-i", pieces.local(u)]
     ins, pick, code = drawn(look, size, r, len(urls)) if look else ([], ["-map", "0:v:0"], ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"])
     cmd += ins + pick + ["-map", "%d:a:0" % (len(urls) - 1), "-t", "%.2f" % (b - a), *code, "-c:a", "copy", "-flush_packets", "1", *screens.OUT, "pipe:1"]
     if not talk:
@@ -686,7 +687,55 @@ class Player:
         return [{"id": s.id, "channel": s.ch["id"], "name": s.ch["name"], "playing": s.playing or "Starting", "site": s.what, "title": s.title, "chat": round(max(0, s.source.behind + s.now_look["nudge"])) if isinstance(s.source, Live) and getattr(s, "now_look", None) and s.now_look["chat"] else None, "secs": int(time.time() - s.t0), "mbps": round(s.join.sent * 8e-6 / max(1, time.time() - s.t0), 1),
                  "size": "%dp%d" % s.shape[1:3] if s.shape else "", "who": s.who} for s in list(self.sessions.values())]
 
-    # YouTube takes a few seconds to say where a video is, so the next one is asked for early
+    # YouTube takes 5 to 10 seconds to say where a video is, and then keeps it shut for a few more. So this asks early: for what
+    # comes next while something plays, and for what each channel would start with, so that it's there when someone clicks on it
+
+    def ready(self):
+        """Keep the first video of every channel ready. Runs forever."""
+        time.sleep(15)
+        failed, wait = {}, 20
+        while True:
+            try:
+                job = self._missing(failed)
+                if job:
+                    try:
+                        self._renew(*job)
+                    except Exception as e:
+                        failed[job] = time.time()
+                        print("ready:", job[0], str(e)[:160], flush=True)
+                    if sum(t > time.time() - 600 for t in failed.values()) > 5:
+                        wait = 900  # YouTube may have had enough for now
+                time.sleep(wait if not job or wait > 20 else 3)
+                wait = 20
+            except Exception as e:
+                print("ready:", repr(e)[:200], flush=True)
+                time.sleep(60)
+
+    def _missing(self, failed):
+        now = time.time()
+        for ch in self.config.get()["channels"]:
+            if not ch["on"] or not self.plans.wanted(ch) or any(self.watch.state(ch["id"]).values()):
+                continue
+            item = next((i for i in self.plans.items(ch) if i["start"] <= now < i["start"] + i["secs"]), None)
+            if item:
+                k = (item["url"], self.config.usual(ch, "quality"))
+                e = self.cache.get(k)
+                if (not e or e["ev"].is_set() and e["t"] < now - RENEW) and failed.get(k, 0) < now - 1800:
+                    return k
+        return None
+
+    def _renew(self, video, quality):
+        """Like _ask(), but what was known stays in use until the new answer is there."""
+        if (video, quality) not in self.cache:
+            e = self._ask(video, quality)
+            if e["err"]:
+                raise e["err"]
+            return
+        now, v = time.time(), video_urls(video, quality)
+        ev = threading.Event()
+        ev.set()
+        with self.lock:
+            self.cache[video, quality] = {"t": now, "ev": ev, "v": v, "err": None}
 
     def fetch(self, video, quality):
         threading.Thread(target=lambda: self._ask(video, quality), daemon=True).start()
@@ -698,7 +747,7 @@ class Player:
     def _ask(self, video, quality):
         k, now = (video, quality), time.time()
         with self.lock:
-            self.cache = {a: b for a, b in self.cache.items() if b["t"] > now - 4 * 3600}
+            self.cache = {a: b for a, b in self.cache.items() if b["t"] > now - GOOD}
             e = self.cache.get(k)
             mine = e is None
             if mine:

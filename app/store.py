@@ -20,6 +20,8 @@ DEFAULTS = {
     "plex_stale": False,       # channels changed, and Plex wasn't told yet
     "plex_at": "",             # where Plex last asked from, to make a link to it
     "resume": True,            # old streams and videos: pick up where you left off. "random": the same, in any order. False: a schedule that keeps going, like real TV
+    "parts": True,             # play an episode's "Part 1", "Part 2" and so on in order
+    "posters": True,           # show whole thumbnails in Plex, shaped like posters by wsrv.nl
     "sponsors": True,          # skip the parts of videos that SponsorBlock's users marked as sponsors
     "max": 3,                  # streams at once
     "chat": False,             # show chat over live streams
@@ -32,7 +34,7 @@ DEFAULTS = {
 # slot: the place Plex knows. It belongs to the number, not to the streamer, so moving streamers around doesn't confuse Plex
 CHANNEL = {"id": "", "slot": "", "num": 0, "name": "", "image": "", "youtube": "", "handle": "", "twitch": "", "kick": "",
            "extra": "", "extra_name": "", "extra_handle": "",  # another YouTube channel to play while they're offline
-           "order": None, "quality": None, "offline": None, "resume": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
+           "order": None, "quality": None, "offline": None, "resume": None, "parts": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
 
 
 def path(name):
