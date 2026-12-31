@@ -37,7 +37,7 @@ def chat_look(v):
     if not isinstance(v, dict):
         raise Bad("That chat layout doesn't look right")
     out = {**store.LOOK, **{k: v[k] for k in store.LOOK if k in v}}
-    for k, (low, high) in {"mx": (0, 98), "my": (0, 98), "ms": (2, 20), "mo": (10, 100), "w": (10, 100), "h": (10, 100), "x": (0, 90), "y": (0, 90), "size": (50, 250), "back": (0, 100), "delay": (0, 60), "stay": (0, 600)}.items():
+    for k, (low, high) in {"mx": (0, 98), "my": (0, 98), "ms": (2, 20), "mo": (10, 100), "w": (10, 100), "h": (10, 100), "x": (0, 90), "y": (0, 90), "size": (50, 250), "back": (0, 100), "nudge": (-20, 30), "solid": (10, 100), "stay": (0, 600)}.items():
         if isinstance(out[k], bool) or not isinstance(out[k], (int, float)) or not low <= out[k] <= high:
             raise Bad("That chat layout doesn't look right")
         out[k] = round(out[k], 1)

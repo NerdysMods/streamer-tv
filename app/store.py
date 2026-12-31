@@ -7,8 +7,8 @@ SITES = ("youtube", "twitch", "kick")
 NAMES = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick"}
 QUALITY = ("1080p60", "1080p30", "720p60", "720p30", "480p", "360p")
 # x, y, w, h: percent of the screen. size: text size in percent. back: how dark the background is. from: same (the site you watch) or all
-# delay: chat is ahead of the video, so hold it back. stay: seconds until a message fades, 0 for never. clean: hide bots and !commands
-LOOK = {"x": 71, "y": 4, "w": 28, "h": 62, "size": 100, "back": 35, "from": "same", "delay": 12, "stay": 0, "clean": True,
+# nudge: chat is held back to match the video by itself; this adds or takes away seconds. solid: the text, in percent. stay: seconds until a message fades, 0 for never. clean: hide bots and !commands
+LOOK = {"x": 71, "y": 4, "w": 28, "h": 62, "size": 100, "back": 35, "from": "same", "nudge": 0, "solid": 100, "stay": 0, "clean": True,
         "mx": 2, "my": 90, "ms": 5, "mo": 60}  # the site's name: where, how tall (percent of the screen) and how solid (percent)
 DEFAULTS = {
     "password": None,          # salted hash, set on the first visit

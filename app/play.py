@@ -130,8 +130,35 @@ class Live(Source):
     def __init__(self, feeder, look=lambda: None, room=None):
         self.q, self.procs, self.note, self.ended, self.watch, self.log = queue.Queue(64), [], "", False, False, []
         self.look, self.room, self.stage, self.size = look, room, None, None
+        self.behind = 8.0  # how old the video is, less what's normal for someone watching on the site itself
+        if feeder[0] == "streamlink":
+            threading.Thread(target=self._clock, args=(feeder,), daemon=True).start()
         self.feeder = self._run(feeder, subprocess.DEVNULL, subprocess.PIPE)
         threading.Thread(target=self._pump, daemon=True).start()
+
+    def _clock(self, feeder):
+        """Live playlists say when each piece was filmed. That tells how far behind the video is, so chat can wait just as long."""
+        try:
+            cut = feeder.index("--stream-sorting-excludes")
+            while not self.ended and not (self.look() or {}).get("chat"):
+                time.sleep(1)
+            if self.ended:
+                return
+            p = subprocess.run(["streamlink", "--stream-url", *feeder[cut:]], capture_output=True, text=True, timeout=40)
+            url, seen = p.stdout.strip().splitlines()[-1], []
+            while not self.ended:
+                r = sites.web().get(url, timeout=10)
+                r.raise_for_status()
+                age = age_of(r.text)
+                if age is not None:
+                    seen = (seen + [age])[-9:]
+                    self.behind = min(60, max(0, sorted(seen)[len(seen) // 2] - 4))
+                for _ in range(3 if len(seen) < 5 else 20):
+                    if self.ended:
+                        return
+                    time.sleep(1)
+        except Exception as e:
+            print("clock:", repr(e)[:160], flush=True)
 
     def _put(self, x):
         while not self.ended:
@@ -152,7 +179,7 @@ class Live(Source):
         if talk:
             os.close(r)
             _, _, cw, ch = box(look, *self.size[:2])
-            threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1])), daemon=True).start()
+            threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1], lambda: self.behind)), daemon=True).start()
         p.done = threading.Event()
         threading.Thread(target=self._out, args=(p,), daemon=True).start()
         return p
@@ -237,6 +264,20 @@ class Live(Source):
                 pass
             self.stage.done.wait(15)
         self._put(b"")
+
+
+def age_of(playlist):
+    """How many seconds ago the newest part of a live playlist was filmed, or None if it doesn't say."""
+    at, end, last = None, None, 0
+    for line in playlist.splitlines():
+        if line.startswith("#EXT-X-PROGRAM-DATE-TIME:"):
+            at = sites.when(line.split(":", 1)[1].strip()) or None
+        elif line.startswith("#EXTINF:"):
+            last = float(re.match(r"[\d.]+", line[8:]).group())
+            if at is not None:
+                at += last
+                end = at
+    return None if end is None else time.time() - end + last / 2
 
 
 def live_source(site, ref, quality, look=lambda: None, room=None):
@@ -590,7 +631,7 @@ class Player:
         return bool(s)
 
     def list(self):
-        return [{"id": s.id, "channel": s.ch["id"], "name": s.ch["name"], "playing": s.playing or "Starting", "site": s.what, "title": s.title, "secs": int(time.time() - s.t0), "mbps": round(s.join.sent * 8e-6 / max(1, time.time() - s.t0), 1),
+        return [{"id": s.id, "channel": s.ch["id"], "name": s.ch["name"], "playing": s.playing or "Starting", "site": s.what, "title": s.title, "chat": round(max(0, s.source.behind + s.now_look["nudge"])) if isinstance(s.source, Live) and getattr(s, "now_look", None) and s.now_look["chat"] else None, "secs": int(time.time() - s.t0), "mbps": round(s.join.sent * 8e-6 / max(1, time.time() - s.t0), 1),
                  "size": "%dp%d" % s.shape[1:3] if s.shape else "", "who": s.who} for s in list(self.sessions.values())]
 
     # YouTube takes a few seconds to say where a video is, so the next one is asked for early

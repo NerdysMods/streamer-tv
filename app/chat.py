@@ -337,7 +337,8 @@ def mark(name, dot, look, screen):
 class View:
     """Draws a room with one look. frame() gives raw RGBA bytes."""
 
-    def __init__(self, room, look, w, h, screen):
+    def __init__(self, room, look, w, h, screen, behind=lambda: 8):
+        self.behind = behind  # how many seconds chat has to wait to match the video
         self.room, self.look, self.w, self.h = room, look, w, h
         self.px = max(9, round(screen * .024 * look["size"] / 100))
         self.cache, self.key, self.bytes, self.fresh = {}, None, b"", 0
@@ -350,9 +351,9 @@ class View:
         return self.look["clean"] and (m["name"].lower() in BOTS or text.startswith("!"))
 
     def frame(self):
-        now = time.time()
+        now = time.time() - max(0, self.behind() + self.look["nudge"])
         stay = self.look["stay"]
-        l = [m for m in self.room.recent(now - self.look["delay"], now - self.look["delay"] - (stay or 86400)) if not self.hidden(m)][-60:]
+        l = [m for m in self.room.recent(now, now - (stay or 86400)) if not self.hidden(m)][-60:]
         key = (l[0]["n"] if l else 0, l[-1]["n"] if l else 0, len(l), self.fresh)
         if key == self.key:
             return self.bytes
@@ -376,6 +377,9 @@ class View:
             top = max(0, rows[-1][0] - pad)
             ImageDraw.Draw(im).rounded_rectangle((0, top, self.w - 1, self.h - 1), round(self.px * .5), fill=(10, 12, 16, round(255 * self.look["back"] / 100)))
         for y, r in rows:
+            if self.look["solid"] < 100:
+                r = r.copy()
+                r.putalpha(r.getchannel("A").point(lambda a: int(a * self.look["solid"] / 100)))
             im.alpha_composite(r, (pad, y))
         keep = {m["n"] for m in l}
         self.cache = {k: v for k, v in self.cache.items() if k in keep}
