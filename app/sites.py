@@ -20,6 +20,9 @@ def web():
     return local.s
 
 
+thumbs = {}
+
+
 def when(text):
     try:
         d = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
@@ -28,14 +31,14 @@ def when(text):
         return 0  # not known
 
 
-def live(title, start, game="", viewers=0, video=""):
-    return {"title": re.sub(r"\s+", " ", title or "").strip()[:200] or "Live", "start": start, "game": (game or "")[:80], "viewers": viewers or 0, "video": video}
+def live(title, start, game="", viewers=0, video="", pic=""):
+    return {"title": re.sub(r"\s+", " ", title or "").strip()[:200] or "Live", "start": start, "game": (game or "")[:80], "viewers": viewers or 0, "video": video, "pic": pic if str(pic).startswith("https://") else ""}
 
 
 def _twitch_user(u):
     s = u["stream"]
     return {"id": u["login"].lower(), "name": u["displayName"], "image": u["profileImageURL"], "verified": bool((u.get("roles") or {}).get("isPartner")), "fans": (u.get("followers") or {}).get("totalCount") or 0,
-            "live": live(s["title"], when(s["createdAt"]), (s["game"] or {}).get("name"), s["viewersCount"]) if s and s["type"] == "live" else None}
+            "live": live(s["title"], when(s["createdAt"]), (s["game"] or {}).get("name"), s["viewersCount"], pic="https://static-cdn.jtvnw.net/previews-ttv/live_user_%s-1280x720.jpg" % u["login"].lower()) if s and s["type"] == "live" else None}
 
 
 def twitch(logins):
@@ -58,7 +61,7 @@ def kick(slug):
     s = j.get("livestream") or {}
     cats = s.get("categories") or [{}]
     return {"id": j["slug"], "name": j["user"]["username"], "image": j["user"].get("profile_pic") or "", "verified": bool(j.get("verified")), "fans": j.get("followers_count") or j.get("followersCount") or 0,
-            "live": live(s.get("session_title"), when(s.get("start_time") or s.get("created_at")), cats[0].get("name"), s.get("viewer_count")) if s.get("is_live") else None}
+            "live": live(s.get("session_title"), when(s.get("start_time") or s.get("created_at")), cats[0].get("name"), s.get("viewer_count"), pic="https://web.kick.com/api/v1/channels/%s/thumbnail.jpeg?height=720" % j["id"] if j.get("id") else "") if s.get("is_live") else None}
 
 
 def _find(pattern, text):
@@ -83,7 +86,7 @@ def youtube(ref):
     on = '"isLive":true' in t and '"isLiveContent":true' in t and '"isUpcoming":true' not in t
     m = re.search(r'"videoViewCountRenderer":\{"viewCount":\{(?:"simpleText":"|"runs":\[\{"text":")([\d,]+)', t)
     return {"id": cid, "name": _find(r'"ownerChannelName":"([^"]*)"', t) or _find(r'"author":"([^"]*)"', t), "image": "",
-            "live": live(_find(r'<meta property="og:title" content="([^"]*)', t), when(_find(r'"startTimestamp":"([^"]+)', t)), "", int(m.group(1).replace(",", "")) if m else 0, video) if on else None}
+            "live": live(_find(r'<meta property="og:title" content="([^"]*)', t) or _find(r'<meta name="title" content="([^"]*)', t), when(_find(r'"startTimestamp":"([^"]+)', t)), "", int(m.group(1).replace(",", "")) if m else 0, video) if on else None}
 
 
 def youtube_page(ref):
@@ -272,11 +275,11 @@ def streams(site, ref, count=15):
     if site == "youtube":
         return _youtube_list(ref, "streams", count, 300)
     if site == "twitch":
-        q = 'query{user(login:%s){videos(first:%d,type:ARCHIVE,sort:TIME){edges{node{id title lengthSeconds status}}}}}' % (json.dumps(ref), count)
+        q = 'query{user(login:%s){videos(first:%d,type:ARCHIVE,sort:TIME){edges{node{id title lengthSeconds status previewThumbnailURL(width:1280,height:720)}}}}}' % (json.dumps(ref), count)
         r = web().post("https://gql.twitch.tv/gql", headers=TWITCH, json={"query": q}, timeout=12)
         r.raise_for_status()
         l = [e["node"] for e in ((r.json()["data"]["user"] or {}).get("videos") or {}).get("edges", [])]
-        return [{"id": v["id"], "site": site, "url": "https://www.twitch.tv/videos/" + v["id"], "title": live(v["title"], 0)["title"], "secs": v["lengthSeconds"]} for v in l if v["status"] == "RECORDED" and v["lengthSeconds"] >= 300]
+        return [{"id": v["id"], "site": site, "url": "https://www.twitch.tv/videos/" + v["id"], "title": live(v["title"], 0)["title"], "secs": v["lengthSeconds"], "pic": "" if "404_processing" in (v.get("previewThumbnailURL") or "") else v.get("previewThumbnailURL") or ""} for v in l if v["status"] == "RECORDED" and v["lengthSeconds"] >= 300]
     r = web().get("https://kick.com/api/v2/channels/%s/videos" % ref, timeout=15)
     r.raise_for_status()
     out = []
@@ -285,6 +288,16 @@ def streams(site, ref, count=15):
         if uid and not v.get("is_live") and (v.get("duration") or 0) >= 300_000 and not (v.get("video") or {}).get("deleted_at") and not (v.get("video") or {}).get("is_private"):
             out.append({"id": uid, "site": site, "url": "https://kick.com/%s/videos/%s" % (ref, uid), "title": live(v.get("session_title"), 0)["title"], "secs": v["duration"] // 1000})
     return out
+
+
+def thumbnail(video, on=False):
+    """The best wide picture YouTube has for a video. Not every video has a big one."""
+    if (video, on) not in thumbs:
+        big = "https://i.ytimg.com/vi/%s/maxresdefault%s.jpg" % (video, "_live" if on else "")
+        thumbs[video, on] = big if web().head(big, timeout=6).status_code == 200 else "https://i.ytimg.com/vi/%s/mqdefault%s.jpg" % (video, "_live" if on else "")
+        if len(thumbs) > 3000:
+            thumbs.pop(next(iter(thumbs)))
+    return thumbs[video, on]
 
 
 def sponsors(video):
