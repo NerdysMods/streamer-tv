@@ -81,6 +81,9 @@ form > .btn, .acts { margin-top: 16px; }
 .s.pick { background: var(--live); color: #fff; }
 .empty { padding: 34px 16px; text-align: center; color: var(--dim); }
 .empty b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
+.tell { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 4px; }
+.tell span { flex: 1; min-width: 200px; }
+#tell:not(:empty) { margin-top: 22px; }
 .note { padding: 11px 14px; border-radius: 9px; border: 1px solid #6b5313; background: #221c0c; margin-bottom: 14px; }
 
 .found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 14px; }

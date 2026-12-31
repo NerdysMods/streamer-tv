@@ -91,7 +91,7 @@ addEventListener("hashchange", () => { scrollTo(0, 0); draw(); });
 function home() {
   $("#main").innerHTML = (D.missing.length ? '<p class="note">Missing: ' + esc(D.missing.join(", ")) + ". Streams won't play until the container is rebuilt.</p>" : "") +
     '<form class="card" id="add"><h2>Add a streamer or YouTuber</h2><p class="dim">Type their name, or paste a link from Twitch, Kick or YouTube.</p><div class="add"><input name="t" placeholder="Name or link" aria-label="Link or name" autocomplete="off" spellcheck="false" required><button class="btn main">Find</button></div><p class="err" role="alert"></p><div class="res"></div></form>' +
-    '<section id="now"></section><section id="all"></section>';
+    '<section id="tell"></section><section id="now"></section><section id="all"></section>';
   const f = $("#add");
   f.onsubmit = e => { e.preventDefault(); if (f.t.value.trim()) busy($(".add .btn", f), "Looking", async () => found(f, await api("/api/find", { text: f.t.value }))); };
 }
@@ -130,7 +130,8 @@ function lists() {
       (v && (v.game || v.viewers) ? "<small>" + [v.game, v.viewers ? big(v.viewers) + " watching" : ""].filter(Boolean).map(esc).join(" \u00B7 ") + "</small>" : "") + '</span><span class="st"><span class="tag ' + (v ? 'live">LIVE' : c.on && c.checked && c.now !== "Offline" ? 'vid">' + (c.old ? "RERUN" : "VIDEOS") : 'no">OFF') + '</span><span class="sites">' +
       SITES.filter(s => c[s]).map(s => '<span class="s' + (c.live[s] ? " up" : "") + (s === c.best ? " pick" : "") + '">' + NAME[s] + "</span>").join("") + "</span></span></button></div>";
   }).join("") + "</div>" + (moved ? '<div class="keep"><span>Channels moved</span><button type="button" class="btn main" data-keep="1">Save order</button><button type="button" class="btn" data-keep="">Cancel</button></div>' : "") : '<div class="card empty"><b>Nobody here yet</b>Add the first one above.</div>');
-  for (const [id, h] of [["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const a = el.contains(document.activeElement) && document.activeElement, at = a && a.dataset.ch, grip = a && a.classList.contains("grab") && a.closest("[data-row]").dataset.row; el.innerHTML = h; el.dataset.h = h; const b = at ? $('[data-ch="' + at + '"]') : grip ? $('[data-row="' + grip + '"] .grab') : null; if (b) b.focus({ preventScroll: true }); if (id === "#all") $$(".grab", el).forEach(grip_); } }
+  const tell = D.stale && D.channels.length && (D.seen_plex || D.settings.plex.url) && !(D.settings.plex.set && !(D.pushed && D.pushed.err)) ? '<div class="note tell"><span><b>Plex doesn\'t know about your latest changes yet.</b>' + (D.settings.plex.set ? " " + esc(D.pushed.err) : "") + '</span><button type="button" class="btn main" data-tell>Update Plex</button></div>' : "";
+  for (const [id, h] of [["#tell", tell], ["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const a = el.contains(document.activeElement) && document.activeElement, at = a && a.dataset.ch, grip = a && a.classList.contains("grab") && a.closest("[data-row]").dataset.row; el.innerHTML = h; el.dataset.h = h; const b = at ? $('[data-ch="' + at + '"]') : grip ? $('[data-row="' + grip + '"] .grab') : null; if (b) b.focus({ preventScroll: true }); if (id === "#all") $$(".grab", el).forEach(grip_); } }
 }
 
 // Moving channels around. Nothing changes until Save order is pressed
@@ -163,19 +164,52 @@ function grip_(h) {
     list.insertBefore(row, up ? sib : sib.nextElementSibling); h.focus(); dropped(); const n = $('[data-row="' + row.dataset.row + '"]'); if (n) n.scrollIntoView({ block: "nearest" });
   };
 }
+// Connect Plex: opens Plex's own page, where you approve it. Then waits until that's done
+function connectBox(el, done) {
+  const S = D.settings.plex;
+  if (S.set) {
+    el.innerHTML = '<p><b class="ok">\u2713 Connected.</b> New and moved channels go to Plex by themselves.</p><p class="err" role="alert"></p><div class="acts" style="margin-top:12px"><button type="button" class="btn main up">Update Plex now</button><button type="button" class="btn quiet red cut">Disconnect</button></div>';
+    $(".up", el).onclick = e => busy(e.target, "Updating", async () => { await api("/api/plex/reload", {}); await load(); toast("Done. Plex is reading the guide, give it a minute"); if (done) done(); });
+    $(".cut", el).onclick = e => busy(e.target, "Disconnecting", async () => { await api("/api/settings", { plex: { forget: true } }); await load(); connectBox(el, done); });
+    return;
+  }
+  el.innerHTML = '<p>Connect once, and Streamer TV switches on new channels and updates the order in Plex by itself.</p><label>Plex address<input name="purl" value="' + esc(S.url) + '" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false"></label><p class="err" role="alert"></p><div class="acts" style="margin-top:14px"><button type="button" class="btn main go">Connect Plex</button></div><p class="hold" hidden style="margin-top:12px"></p>' +
+    '<p class="dim" style="margin-top:12px">Plex\'s own page opens, where you sign in and approve it. That gives Streamer TV a key to your Plex account, so only do this on a Streamer TV you run yourself. The key stays on this machine, and you can take it back any time in Plex under Authorized Devices.</p>';
+  const wait = $(".hold", el);
+  $(".go", el).onclick = e => {
+    const w = window.open("about:blank", "_blank"); // now, because browsers block it once we've waited for an answer
+    busy(e.target, "Waiting for you in Plex", async () => {
+      let r; try { r = await api("/api/plex/connect", { url: $("[name=purl]", el).value }); } catch (x) { if (w) w.close(); throw x; }
+      if (w) { w.opener = null; w.location.href = r.url; }
+      wait.innerHTML = 'Approve it on the page that opened, then come back here. <a href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Nothing opened?</a>'; wait.hidden = false;
+      try {
+        for (let i = 0; ; i++) {
+          await new Promise(x => setTimeout(x, 2000)); if (!el.isConnected) return; if (i > 400) throw new Error("That took too long. Press Connect Plex again");
+          const c = await api("/api/plex/check", {}); if (c.state !== "done") continue;
+          await load(); toast(c.done ? "Connected. Plex is reading your channels, give it a minute" : "Connected. " + (c.err || ""), !c.done); connectBox(el, done); if (done && c.done) done(); return;
+        }
+      } finally { wait.hidden = true; }
+    });
+  };
+}
+const byHand = link => '<ol><li>' + (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">Open Plex</a>. It goes straight to <b>Live TV &amp; DVR</b>.' : "In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>.") + '</li><li><b>Added someone new?</b> Under Streamer TV, press the orange <b>enabled</b>. Tick the box at the very top to switch them all on, and press <b>Save</b>.</li><li>On the right, press <b>Refresh Guide</b>. It takes about a minute.</li></ol>';
+async function plexBox_(title, err) {
+  let link = ""; try { link = (await api("/api/plex/where")).link; } catch (e) { /* the steps work without it */ }
+  closeBox(); closeBox.back = null; const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-label="Update Plex"><h2>' + title + '</h2><p class="dim">Your changes are saved. Plex still has to hear about them.</p><p class="err" role="alert">' + esc(err || "") + '</p><div class="cb" style="margin-top:14px"></div>' + (D.settings.plex.set ? "" : "<details><summary>Do it by hand instead</summary>" + byHand(link) + '<div class="acts" style="margin-top:14px"><button type="button" class="btn did">I did it</button></div></details>') + '<div class="acts" style="margin-top:18px"><button type="button" class="btn x">Close</button></div></div>';
+  document.body.appendChild(m); document.documentElement.style.overflow = "hidden"; $(".x", m).onclick = closeBox; m.onpointerdown = e => { if (e.target === m) closeBox(); };
+  connectBox($(".cb", m), closeBox); const d = $(".did", m); if (d) d.onclick = e => busy(e.target, "OK", async () => { await api("/api/plex/did", {}); closeBox(); await load(); }); $(".cb .btn", m).focus();
+}
 async function saveOrder(b) {
   await busy(b, "Saving", async () => {
     const r = await api("/api/arrange", { ids: moved }); moved = null; await load();
-    if (r.done) return toast("Saved. Plex is updating its guide, give it a minute");
-    closeBox(); closeBox.back = null; const m = document.createElement("div"); m.className = "modal";
-    m.innerHTML = '<div class="box" role="dialog" aria-modal="true" aria-label="Update Plex"><h2>Saved. Now update Plex</h2><p>Your channels already play in the new order. Plex just has to read the new names.</p><ol><li>' + (r.link ? "Press <b>Open Plex</b>. It goes straight to <b>Live TV &amp; DVR</b>." : "In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>.") + "</li><li>On the right, press <b>Refresh Guide</b>. It takes about a minute.</li></ol><p class=\"dim\" style=\"margin-top:14px\">Want this to happen by itself next time? Add your Plex token in <a href=\"#settings\">Settings</a>.</p>" +
-      '<div class="acts" style="margin-top:18px">' + (r.link ? '<a class="btn main" target="_blank" rel="noopener noreferrer" href="' + esc(r.link) + '">Open Plex</a>' : "") + '<button type="button" class="btn x">Done</button></div></div>';
-    document.body.appendChild(m); document.documentElement.style.overflow = "hidden"; $(".x", m).onclick = closeBox; $$("a[href='#settings']", m).forEach(a => { a.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); }; $(".btn", m).focus();
+    if (r.done) toast("Saved. Plex is reading the new order, give it a minute"); else plexBox_("Saved. Now update Plex", r.err);
   });
 }
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-ch],[data-stop],[data-copy],[data-keep]"); if (!b) return;
+  const b = e.target.closest("[data-ch],[data-stop],[data-copy],[data-keep],[data-tell]"); if (!b) return;
   if (b.dataset.ch) edit(D.channels.find(c => c.id === b.dataset.ch));
+  else if (b.dataset.tell !== undefined) plexBox_("Update Plex");
   else if (b.dataset.keep) saveOrder(b);
   else if (b.dataset.keep === "") { moved = null; lists(); }
   else if (b.dataset.stop) busy(b, "Stopping", async () => { await api("/api/stop", { id: b.dataset.stop }); await new Promise(r => setTimeout(r, 1200)); await load(); });
@@ -299,9 +333,7 @@ function settings(el) {
     '<form class="card" id="chat"><h2>On the picture</h2><p class="dim">The server has to redraw the whole video for these, so they use more CPU while someone is watching.</p><label class="tick"><input type="checkbox" name="chat"' + (s.chat ? " checked" : "") + '><span>Chat<small>Live streams, and old ones when the site saved their chat</small></span></label><label class="tick"><input type="checkbox" name="mark"' + (s.mark ? " checked" : "") + '><span>Which site it\'s from, like "YouTube"</span></label><p class="dim" style="margin-top:10px">You can change both for a single streamer.</p><div class="where"></div><p class="err" role="alert"></p><button class="btn main">Save</button><small style="display:block;margin-top:8px">If you\'re watching, it changes within a few seconds</small></form>' +
     '<form class="card" id="ntfy"><h2>Phone alerts</h2><p class="dim">Get a message through ntfy when someone goes live. You can turn it off for single streamers.</p><label class="tick"><input type="checkbox" name="on"' + (s.ntfy.on ? " checked" : "") + '><span>Tell me when a streamer goes live</span></label><label>ntfy address<input name="url" value="' + esc(s.ntfy.url) + '" placeholder="https://ntfy.sh/my-streamers" autocomplete="off" spellcheck="false"><small>The server and the topic you follow in the ntfy app</small></label>' +
     '<label>Access token<input name="token" type="password" autocomplete="off" placeholder="' + (s.ntfy.set ? "Saved. Leave empty to keep it" : "Only if your ntfy needs one") + '"></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn test">Send a test</button></div></form>' +
-    '<form class="card" id="plex"><h2>Plex guide updates</h2><p class="dim">Optional. With this, the guide in Plex changes within a minute or two of someone going live. Without it, channels still play, but the guide only changes when Plex refreshes it.</p><label>Plex address<input name="url" value="' + esc(s.plex.url) + '" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false"></label>' +
-    '<label>Plex token<input name="token" type="password" autocomplete="off" placeholder="' + (s.plex.set ? "Saved. Leave empty to keep it" : "") + '"><small>It\'s a key to your Plex server, so treat it like a password. It stays on this machine</small></label><details><summary>Where do I find my token?</summary><ol><li>Open Plex in your browser and pick any movie or episode.</li><li>Press the three dots, then <b>Get Info</b>, then <b>View XML</b>.</li><li>A page opens. In its address, copy what comes after <b>X-Plex-Token=</b></li></ol></details>' +
-    '<p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button>' + (s.plex.set ? '<button type="button" class="btn go">Update the guide now</button><button type="button" class="btn quiet red forget">Forget the token</button>' : "") + "</div></form>" +
+    '<section class="card" id="plex"><h2>Plex</h2><div class="cb"></div>' + (s.plex.set ? "" : '<details><summary>Use a token instead</summary><form><label>Plex token<input name="token" type="password" autocomplete="off" required><small>It\'s a key to your Plex server, so treat it like a password. It stays on this machine</small></label><p class="dim" style="margin-top:10px">To find it, open any movie in Plex in your browser. Press the three dots, then <b>Get Info</b>, then <b>View XML</b>. In the address of the page that opens, copy what comes after <b>X-Plex-Token=</b></p><p class="err" role="alert"></p><div class="acts"><button class="btn">Save</button></div></form></details>') + "</section>" +
     '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
   const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
   const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, resume: unhow(f.resume.value), sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
@@ -310,11 +342,8 @@ function settings(el) {
   const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
   const n = on("#ntfy", "Saving", async f => { if (f.on.checked && !f.url.value.trim()) throw new Error("Type your ntfy address first"); await save(ntfyPart(f)); f.token.value = ""; });
   $(".test", n).onclick = e => busy(e.target, "Sending", async () => { await api("/api/settings", ntfyPart(n)); await api("/api/ntfy/test", {}); toast("Sent. Check your phone"); });
-  const p = on("#plex", "Checking", async f => { await save({ plex: { url: f.url.value, token: f.token.value } }); settings(el); });
-  if (s.plex.set) {
-    $(".go", p).onclick = e => busy(e.target, "Updating", async () => { await api("/api/plex/reload", {}); toast("Plex is reading the guide again"); });
-    $(".forget", p).onclick = e => busy(e.target, "Forgetting", async () => { await save({ plex: { forget: true } }); settings(el); });
-  }
+  const again = () => { if (page() === "settings") settings(el); }; connectBox($("#plex .cb", el), again); const tf = $("#plex form", el);
+  if (tf) tf.onsubmit = e => { e.preventDefault(); busy($(".btn", tf), "Checking", async () => { await api("/api/settings", { plex: { url: $("[name=purl]", el).value, token: tf.token.value } }); await api("/api/plex/reload", {}); await load(); toast("Connected"); again(); }); };
   const w = on("#pw", "Changing", async f => { await api("/api/password", { old: f.old.value, password: f.fresh.value }); f.reset(); toast("Password changed. Other browsers were signed out"); });
   $(".all", w).onclick = () => leave(true);
 }
@@ -325,8 +354,8 @@ function plexPage(el) {
     "<li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>, and press <b>Set Up Plex Tuner</b>. If you already have a tuner there, add another one.</li>" +
     "<li>If Streamer TV isn't in the list, press <b>Don't see your HDHomeRun device?</b>, paste this and press <b>Connect</b>:" + code(location.host) + "</li>" +
     "<li>Leave the postal code empty. Press <b>Have an XMLTV guide on your server?</b> and paste this:" + code(http + "/guide.xml") + "</li><li>Check that each channel is matched to its own name, then continue.</li></ol></div>" +
-    '<div class="card"><h2>After you add a new streamer</h2><p class="dim">Plex only shows new channels once you switch them on.</p><ol><li>In Plex, open <b>Settings</b>, then <b>Live TV &amp; DVR</b>.</li><li>Under Streamer TV, press the orange <b>enabled</b> next to Channels.</li><li>Press <b>Rescan</b>, tick the new ones, and press <b>Save</b>.</li></ol><p class="open" hidden style="margin-top:16px"></p></div><div class="card"><h2>After you move channels</h2><p class="dim">In the same place in Plex, press <b>Refresh Guide</b>. With a Plex token in Settings, that happens by itself.</p></div>' +
+    '<div class="card"><h2>Keep Plex up to date</h2><p class="dim">Do this after the steps above. Plex only shows new channels once they\'re switched on there.</p><div class="cb" style="margin-top:12px"></div><details class="hand"><summary>Do it by hand instead</summary><div></div></details></div>' +
     '<p class="dim" style="margin-top:14px">' + (D.seen_plex ? "Something last read the channel list " + dur(Math.max(1, D.now - D.seen_plex)) + " ago." : "Plex hasn't looked at Streamer TV since it last started.") + "</p>";
-  api("/api/plex/where").then(r => { const p = $(".open", el); if (r.link && p) { p.innerHTML = '<a class="btn" target="_blank" rel="noopener noreferrer" href="' + esc(r.link) + '">Open Plex</a>'; p.hidden = false; } }).catch(() => {});
+  connectBox($(".cb", el)); const hand = $(".hand div", el); hand.innerHTML = byHand(""); api("/api/plex/where").then(r => { hand.innerHTML = byHand(r.link); }).catch(() => {});
 }
 start();
