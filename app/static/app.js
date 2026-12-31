@@ -3,7 +3,7 @@ const $ = (s, el) => (el || document).querySelector(s), $$ = (s, el) => [...(el 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const NAME = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" }, SITES = Object.keys(NAME);
 const QUALITY = { "1080p60": "Up to 1080p, 60 fps", "1080p30": "Up to 1080p, 30 fps", "720p60": "Up to 720p, 60 fps", "720p30": "Up to 720p, 30 fps", "480p": "Up to 480p", "360p": "Up to 360p" };
-const OFFLINE = { screen: "Show an \"Offline\" picture", videos: "Play their YouTube videos" };
+const OFFLINE = { screen: "Show \"Offline\"", streams: "Play their old streams", videos: "Play their YouTube videos" };
 const KEEP = { close: "Until I close the browser", day: "1 day", week: "1 week", month: "30 days", always: "Unlimited, until I sign out" };
 const dur = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : s >= 60 ? Math.floor(s / 60) + " min" : Math.round(s) + " s";
 const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "K" : Number(n).toLocaleString();
@@ -61,7 +61,10 @@ async function start() {
   if (!s.in) return gate(false);
   await load(); timer = setInterval(load, 10000);
 }
-async function load() { try { D = await api("/api/data"); } catch (e) { if (D) toast(e.message, true); return; } draw(); }
+async function load() {
+  try { D = await api("/api/data"); } catch (e) { if (D && !load.lost) toast(e.message, true); load.lost = true; return; }
+  load.lost = false; draw();
+}
 const page = () => ({ "#settings": "settings", "#plex": "plex" })[location.hash] || "home";
 
 function draw() {
@@ -83,35 +86,44 @@ addEventListener("hashchange", () => { scrollTo(0, 0); draw(); });
 
 function home() {
   $("#main").innerHTML = (D.missing.length ? '<p class="note">Missing: ' + esc(D.missing.join(", ")) + ". Streams won't play until the container is rebuilt.</p>" : "") +
-    '<form class="card" id="add"><h2>Add a streamer</h2><p class="dim">Paste their Twitch, Kick or YouTube link, or type their name.</p><div class="add"><input name="t" placeholder="twitch.tv/name" aria-label="Link or name" autocomplete="off" spellcheck="false" required><button class="btn main">Find</button></div><p class="err" role="alert"></p><div class="res"></div></form>' +
+    '<form class="card" id="add"><h2>Add a streamer or YouTuber</h2><p class="dim">Type their name, or paste a link from Twitch, Kick or YouTube.</p><div class="add"><input name="t" placeholder="Name or link" aria-label="Link or name" autocomplete="off" spellcheck="false" required><button class="btn main">Find</button></div><p class="err" role="alert"></p><div class="res"></div></form>' +
     '<section id="now"></section><section id="all"></section>';
   const f = $("#add");
   f.onsubmit = e => { e.preventDefault(); if (f.t.value.trim()) busy($(".add .btn", f), "Looking", async () => found(f, await api("/api/find", { text: f.t.value }))); };
 }
+const CHECK = '<svg class="ck" viewBox="0 0 24 24" role="img" aria-label="Verified"><title>Verified</title><path d="M12 1l2.6 2.1 3.3-.3 1.1 3.1 2.8 1.8-.8 3.2 1.4 3-2.4 2.3-.2 3.4-3.3.7-1.9 2.8L12 21.9l-3.1 1.2-1.9-2.8-3.3-.7-.2-3.4L1.1 13.9l1.4-3-.8-3.2 2.8-1.8 1.1-3.1 3.3.3z" fill="#3b9cff"/><path d="M7.5 12.2l3 3 6-6.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fans = x => x.fans ? big(x.fans) + (x.site === "youtube" ? " subscribers" : " followers") : "";
 function found(f, r) {
-  const l = SITES.map(s => r.found.find(x => x.site === s)).filter(Boolean), good = l.filter(x => x.id), box = $(".res", f), first = good.find(x => x.site === r.sure) || good[0];
-  const have = D.channels.find(c => good.some(x => x.site === r.sure && c[x.site] === x.id));
-  box.innerHTML = '<div class="found">' + l.map(x => x.err ? '<p class="dim">' + esc(x.err) + "</p>" :
-    '<label class="hit"><input type="checkbox" name="s" value="' + x.site + '"' + (!r.sure || x.site === r.sure || plain(x.name) === plain(first.name) ? " checked" : "") + ">" + pic(x.name, x.image) + '<span class="txt"><b>' + esc(x.name) + "</b><small>" + NAME[x.site] + (x.live ? " \u00B7 live now: " + esc(x.live.title) : "") + "</small></span></label>").join("") + "</div>" +
-    (good.length > 1 ? '<p class="dim" style="margin-top:10px">Untick any that isn\'t the same person.</p>' : "") + (have ? '<p class="dim" style="margin-top:10px">You already have ' + esc(have.name) + ".</p>" : "") +
-    '<div class="acts"><button type="button" class="btn main put">Add ' + esc(first.name) + '</button><button type="button" class="btn quiet no">Cancel</button></div>';
-  $(".no.btn", box).onclick = () => { box.innerHTML = ""; f.reset(); };
-  $(".put", box).onclick = e => busy(e.target, "Adding", async () => {
-    const on = $$("[name=s]:checked", box).map(i => good.find(x => x.site === i.value)); if (!on.length) throw new Error("Tick at least one");
-    const main = on.find(x => x.site === r.sure) || on[0], c = { name: main.name, image: (on.find(x => x.image) || {}).image || "" };
-    on.forEach(x => { c[x.site] = x.id; if (x.site === "youtube") c.handle = x.handle || ""; });
-    await api("/api/channel", c); box.innerHTML = ""; f.reset(); toast(c.name + " added"); await load(); setTimeout(load, 3000);
-  });
+  const box = $(".res", f), pick = { ...r.pick }, open = {}; let vids = true;
+  const draw = () => {
+    const one = SITES.map(s => pick[s] && r.found[s].find(x => x.id === pick[s])).filter(Boolean), main = one.find(x => x.site === r.sure) || [...one].sort((a, b) => b.verified - a.verified || b.fans - a.fans)[0];
+    const have = main && D.channels.find(c => one.some(x => c[x.site] === x.id));
+    box.innerHTML = SITES.map(s => {
+      const l = r.found[s], cut = open[s] ? l : l.filter((x, i) => i < 3 || pick[s] === x.id);
+      return "<h3>" + NAME[s] + "</h3>" + (l.length ? '<div class="found">' + cut.map(x => '<button type="button" class="hit" data-s="' + s + '" data-id="' + esc(x.id) + '" aria-pressed="' + (pick[s] === x.id) + '"><i class="dot"></i>' + pic(x.name, x.image) + '<span class="txt"><b>' + esc(x.name) + (x.verified ? CHECK : "") + "</b><small>" + [fans(x), LINK[s]({ [s]: x.id, handle: x.handle })].filter(Boolean).map(esc).join(" \u00B7 ") + (x.live ? ' \u00B7 <span class="now">live now</span>' : "") + "</small></span></button>").join("") + "</div>" +
+        (l.length > cut.length ? '<button type="button" class="btn quiet more" data-more="' + s + '">Show ' + (l.length - cut.length) + " more</button>" : "") : '<p class="dim">' + (r.failed.includes(NAME[s]) ? NAME[s] + " didn't answer. Try again in a minute" : "Nobody like that here") + "</p>");
+    }).join("") + '<p class="dim" style="margin-top:14px">Pick the right one on each site. They become one channel.' + (have ? " You already have " + esc(have.name) + "." : "") + "</p>" + (pick.youtube ? '<label class="tick"><input type="checkbox" name="vids"' + (vids && one.length === 1 || vids === 2 ? " checked" : "") + "><span>Play their videos when they're not live<small>Good for YouTubers who never stream</small></span></label>" : "") + '<div class="acts"><button type="button" class="btn main put"' + (main ? "" : " disabled") + ">" + (main ? "Add " + esc(main.name) : "Pick someone") + '</button><button type="button" class="btn quiet no">Cancel</button></div>';
+    $$("[data-id]", box).forEach(b => { b.onclick = () => { const s = b.dataset.s; if (pick[s] === b.dataset.id) delete pick[s]; else pick[s] = b.dataset.id; draw(); const n = $$("[data-id]", box).find(x => x.dataset.s === s && x.dataset.id === b.dataset.id); if (n) n.focus(); }; });
+    $$("[data-more]", box).forEach(b => { b.onclick = () => { open[b.dataset.more] = true; draw(); }; });
+    const v = $("[name=vids]", box); if (v) v.onchange = () => { vids = v.checked ? 2 : false; };
+    $(".no.btn", box).onclick = () => { box.innerHTML = ""; f.reset(); };
+    $(".put", box).onclick = e => busy(e.target, "Adding", async () => {
+      const c = { name: main.name, image: main.image || (one.find(x => x.image) || {}).image || "", verified: one.some(x => x.verified) }; if (v && v.checked) c.offline = "videos";
+      one.forEach(x => { c[x.site] = x.id; if (x.site === "youtube") c.handle = x.handle || ""; });
+      await api("/api/channel", c); box.innerHTML = ""; f.reset(); toast(c.name + " added"); await load(); setTimeout(load, 3000);
+    });
+  };
+  draw();
 }
 function lists() {
   const w = D.watching.length ? '<div class="head"><h2>Playing now</h2></div><div class="list">' + D.watching.map(x => '<div class="w"><div class="txt"><b>' + esc(x.name) + "</b><small>" + esc(x.playing) + (x.title ? ": " + esc(x.title) : "") + "</small><small>" + [x.size, x.mbps + " Mbps", dur(x.secs)].filter(Boolean).join(" \u00B7 ") + '</small></div><button type="button" class="btn" data-stop="' + x.id + '">Stop</button></div>').join("") + "</div>" : "";
   const l = [...D.channels].sort((a, b) => !!b.best - !!a.best || a.num - b.num), live = l.filter(c => c.best).length;
   const all = '<div class="head"><h2>Your streamers</h2>' + (l.length ? '<span class="dim">' + (live ? live + " of " + l.length + " live" : "nobody live right now") + "</span>" : "") + "</div>" + (l.length ? '<div class="list">' + l.map(c => {
     const v = c.live[c.best], bad = Object.keys(c.problems)[0];
-    return '<button type="button" class="ch' + (v ? " on" : "") + (c.on ? "" : " off") + '" data-ch="' + c.id + '"><span class="no n">' + c.num + "</span>" + pic(c.name, c.image && "/img/" + c.id + ".jpg") + '<span class="txt"><b>' + esc(c.name) + "</b><small>" + esc(!c.on ? "Turned off" : v ? v.title : bad ? NAME[bad] + ": " + c.problems[bad] : !c.checked ? "Checking" : c.now === "Offline" ? "Offline" : "Playing videos: " + c.now) + "</small>" +
-      (v && (v.game || v.viewers) ? "<small>" + [v.game, v.viewers ? big(v.viewers) + " watching" : ""].filter(Boolean).map(esc).join(" \u00B7 ") + "</small>" : "") + '</span><span class="st"><span class="tag ' + (v ? 'live">LIVE' : c.on && c.checked && c.now !== "Offline" ? 'vid">VIDEOS' : 'no">OFF') + '</span><span class="sites">' +
+    return '<button type="button" class="ch' + (v ? " on" : "") + (c.on ? "" : " off") + '" data-ch="' + c.id + '"><span class="no n">' + c.num + "</span>" + pic(c.name, c.image && "/img/" + c.id + ".jpg") + '<span class="txt"><b>' + esc(c.name) + (c.verified ? CHECK : "") + "</b><small>" + esc(!c.on ? "Turned off" : v ? v.title : bad ? NAME[bad] + ": " + c.problems[bad] : !c.checked ? "Checking" : c.now === "Offline" ? "Offline" : (c.offline || D.settings.offline) === "streams" ? "Old stream: " + c.now : "Playing videos: " + c.now) + "</small>" +
+      (v && (v.game || v.viewers) ? "<small>" + [v.game, v.viewers ? big(v.viewers) + " watching" : ""].filter(Boolean).map(esc).join(" \u00B7 ") + "</small>" : "") + '</span><span class="st"><span class="tag ' + (v ? 'live">LIVE' : c.on && c.checked && c.now !== "Offline" ? 'vid">' + ((c.offline || D.settings.offline) === "streams" ? "RERUN" : "VIDEOS") : 'no">OFF') + '</span><span class="sites">' +
       SITES.filter(s => c[s]).map(s => '<span class="s' + (c.live[s] ? " up" : "") + (s === c.best ? " pick" : "") + '">' + NAME[s] + "</span>").join("") + "</span></span></button>";
-  }).join("") + "</div>" : '<div class="card empty"><b>No streamers yet</b>Add the first one above.</div>');
+  }).join("") + "</div>" : '<div class="card empty"><b>Nobody here yet</b>Add the first one above.</div>');
   for (const [id, h] of [["#now", w], ["#all", all]]) { const el = $(id); if (el.dataset.h !== h) { const at = el.contains(document.activeElement) && document.activeElement.dataset.ch; el.innerHTML = h; el.dataset.h = h; if (at) { const b = $('[data-ch="' + at + '"]'); if (b) b.focus(); } } }
 }
 document.addEventListener("click", e => {
@@ -135,35 +147,41 @@ function orderBox(el, list) {
   show(); return () => list.slice();
 }
 
-// Where chat sits on the picture. Returns get(), which gives the layout back
+// Where chat and the site's name sit on the picture. Returns get(), which gives the layout back, and show(chat, mark)
 const TALK = [["Mika", "#ff9bd2", "no way that just worked"], ["old_dave", "#7fb8ff", "I've been here since the 12 viewer days"], ["Ren", "#7fe08a", "LETS GOOO"], ["sofa_king", "#ffc04d", "what's the next stop?"], ["Jules", "#d59bff", "hi from Texas"], ["bean", "#5fd9d9", "clip that"], ["Tomas", "#ff7f7f", "the timing on that was perfect, do it again"], ["Kit", "#c8d64b", "gg"]];
 const SPOTS = { "Top left": [1, 4], "Top right": [99, 4], "Bottom left": [1, 96], "Bottom right": [99, 96] };
 function chatBox(el, look, back) {
   const l = { ...look }, slide = (n, label, min, max, unit) => "<label>" + label + ' <span class="dim" data-v="' + n + '"></span><input type="range" name="' + n + '" min="' + min + '" max="' + max + '" value="' + l[n] + '" data-u="' + unit + '"></label>';
   el.innerHTML = '<div class="stage">' + (back ? '<img src="' + esc(back) + '" alt="" referrerpolicy="no-referrer">' : "") + '<div class="talk" tabindex="0" role="group" aria-label="Chat. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><div class="say">' +
-    TALK.map(t => '<p><b style="color:' + t[1] + '">' + t[0] + ":</b> " + esc(t[2]) + "</p>").join("") + '</div><i class="corner" title="Drag to change the size"></i></div></div><p class="dim" style="margin-top:8px">Drag the chat where you want it. Pull its corner to change the size.</p><div class="acts spots">' +
-    Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Text size", 50, 250, "%") + slide("back", "Dark background", 0, 100, "%") + "</div>" +
+    TALK.map(t => '<p><b style="color:' + t[1] + '">' + t[0] + ":</b> " + esc(t[2]) + "</p>").join("") + '</div><i class="corner" title="Drag to change the size"></i></div><div class="wm" tabindex="0" role="group" aria-label="The site\'s name. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><span class="pill"><i></i>YouTube</span><i class="corner" title="Drag to change the size"></i></div></div><p class="dim" style="margin-top:8px">Drag things where you want them. Pull a corner to change the size.</p><div class="ifmark">' + slide("mo", "How solid the site\'s name is", 10, 100, "%") + '</div><div class="ifchat"><div class="acts spots">' +
+    Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Chat text size", 50, 250, "%") + slide("back", "Chat background", 0, 100, "%") + "</div>" +
     '<div class="pair"><label>Show chat from<select name="from">' + options({ same: "The site you're watching", all: "Every site they're live on" }, l.from) + '</select></label><label>Messages stay<select name="stay">' + options({ 0: "Until there's no room", 15: "15 seconds", 30: "30 seconds", 60: "1 minute" }, String(l.stay)) + "</select></label></div>" +
     '<label>Hold chat back <span class="dim" data-v="delay"></span><input type="range" name="delay" min="0" max="40" value="' + l.delay + '" data-u=" seconds"><small>Plex is a bit behind the live stream. If chat reacts before you see it happen, raise this</small></label>' +
-    '<label class="tick"><input type="checkbox" name="clean"' + (l.clean ? " checked" : "") + "><span>Hide bots and !commands</span></label>";
-  const st = $(".stage", el), t = $(".talk", el), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r1 = v => Math.round(v * 10) / 10;
+    '<label class="tick"><input type="checkbox" name="clean"' + (l.clean ? " checked" : "") + "><span>Hide bots and !commands</span></label></div>";
+  const st = $(".stage", el), t = $(".talk", el), wm = $(".wm", el), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r1 = v => Math.round(v * 10) / 10;
   const show = () => {
     l.w = r1(clamp(l.w, 10, 100)); l.h = r1(clamp(l.h, 10, 100)); l.x = r1(clamp(l.x, 0, Math.min(90, 100 - l.w))); l.y = r1(clamp(l.y, 0, Math.min(90, 100 - l.h)));
     t.style.cssText = "left:" + l.x + "%;top:" + l.y + "%;width:" + l.w + "%;height:" + l.h + "%;font-size:" + Math.max(4, st.clientHeight * .024 * l.size / 100) + "px;--b:" + l.back / 100;
+    l.ms = r1(clamp(l.ms, 2, 20)); wm.style.cssText = "font-size:" + st.clientHeight * l.ms / 100 * .62 + "px;height:" + l.ms + "%"; $(".pill", wm).style.opacity = l.mo / 100;
+    l.mx = r1(clamp(l.mx, 0, Math.min(98, 100 - wm.offsetWidth / (st.clientWidth || 1) * 100))); l.my = r1(clamp(l.my, 0, Math.min(98, 100 - l.ms))); wm.style.left = l.mx + "%"; wm.style.top = l.my + "%";
     $$("[data-v]", el).forEach(s => { const i = $('[name="' + s.dataset.v + '"]', el); s.textContent = i.value + i.dataset.u; });
   };
-  t.onpointerdown = e => {
-    if (e.button) return; e.preventDefault(); t.focus({ preventScroll: true });
-    const grow = e.target.classList.contains("corner"), b = st.getBoundingClientRect(), o = { ...l }, x = e.clientX, y = e.clientY;
-    const move = m => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - x) / b.width * 100, dy = (m.clientY - y) / b.height * 100; if (grow) { l.w = Math.min(o.w + dx, 100 - l.x); l.h = Math.min(o.h + dy, 100 - l.y); } else { l.x = o.x + dx; l.y = o.y + dy; } show(); };
+  const grab = box => { box.onpointerdown = e => {
+    if (e.button) return; e.preventDefault(); box.focus({ preventScroll: true });
+    const grow = e.target.classList.contains("corner"), b = st.getBoundingClientRect(), o = { ...l }, x = e.clientX, y = e.clientY, w0 = wm.offsetWidth;
+    const move = m => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - x) / b.width * 100, dy = (m.clientY - y) / b.height * 100; if (box === wm) { if (grow) l.ms = o.ms * Math.max(.2, 1 + (m.clientX - x) / w0); else { l.mx = o.mx + dx; l.my = o.my + dy; } } else if (grow) { l.w = Math.min(o.w + dx, 100 - l.x); l.h = Math.min(o.h + dy, 100 - l.y); } else { l.x = o.x + dx; l.y = o.y + dy; } show(); };
     const up = m => { if (m.pointerId !== e.pointerId) return; removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
     addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
-  };
+  }; };
+  grab(t); grab(wm);
+  wm.onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return; e.preventDefault(); if (e.shiftKey) l.ms += (d[0] || -d[1]) / 2; else { l.mx += d[0]; l.my += d[1]; } show(); };
   t.onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return; e.preventDefault(); if (e.shiftKey) { l.w += d[0]; l.h += d[1]; } else { l.x += d[0]; l.y += d[1]; } show(); };
   $$("[data-spot]", el).forEach(b => { b.onclick = () => { const [x, y] = SPOTS[b.dataset.spot]; l.x = x > 50 ? x - l.w : x; l.y = y > 50 ? y - l.h : y; show(); }; });
   $$("[name]", el).forEach(i => { i.oninput = () => { l[i.name] = i.type === "checkbox" ? i.checked : i.name === "from" ? i.value : +i.value; show(); }; });
   show(); new ResizeObserver(show).observe(st);
-  return () => ({ ...l });
+  const get = () => ({ ...l });
+  get.show = (chat, mark) => { t.hidden = !chat; wm.hidden = !mark; $(".ifchat", el).hidden = !chat; $(".ifmark", el).hidden = !mark; show(); };
+  return get;
 }
 const thumb = c => c.live.youtube ? "https://i.ytimg.com/vi/" + c.live.youtube.video + "/maxresdefault_live.jpg" : c.live.twitch ? "https://static-cdn.jtvnw.net/previews-ttv/live_user_" + c.twitch + "-1280x720.jpg" : "";
 
@@ -172,21 +190,38 @@ const thumb = c => c.live.youtube ? "https://i.ytimg.com/vi/" + c.live.youtube.v
 function closeBox() { const m = $(".modal"); if (m) { m.remove(); document.documentElement.style.overflow = ""; if (closeBox.back && closeBox.back.isConnected) closeBox.back.focus(); } }
 addEventListener("keydown", e => { if (e.key === "Escape") closeBox(); });
 const LINK = { youtube: c => c.youtube ? "youtube.com/" + (c.handle || "channel/" + c.youtube) : "", twitch: c => c.twitch ? "twitch.tv/" + c.twitch : "", kick: c => c.kick ? "kick.com/" + c.kick : "" };
+// Search box for the other channel that plays while a streamer is offline. Writes the choice into `to`
+function pickSecond(el, to) {
+  const draw = (l, note) => {
+    el.innerHTML = (to.extra ? '<p class="has">Plays <b>' + esc(to.extra_name || "the channel you picked") + "</b></p>" : "") + '<label>' + (to.extra ? "Pick a different one" : "Which channel? A highlights or second channel, for example") + '<span class="add"><input placeholder="Name or YouTube link" autocomplete="off" spellcheck="false"><button type="button" class="btn">Find</button></span></label><p class="dim">' + esc(note || "") + '</p><div class="found">' +
+      (l || []).map((x, i) => '<button type="button" class="hit" data-i="' + i + '">' + pic(x.name, x.image) + '<span class="txt"><b>' + esc(x.name) + (x.verified ? CHECK : "") + "</b><small>" + [fans(x), LINK.youtube({ youtube: x.id, handle: x.handle })].filter(Boolean).map(esc).join(" \u00B7 ") + "</small></span></button>").join("") + "</div>";
+    const i = $("input", el), b = $(".add .btn", el), go = () => { const t = i.value.trim(); if (t) busy(b, "Looking", async () => { let r; try { r = await api("/api/find", { text: t }); } catch (e) { return draw([], e.message); } const y = r.found.youtube; draw(y, y.length ? "" : "No YouTube channel like that"); $("input", el).value = t; }); };
+    b.onclick = go; i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+    $$("[data-i]", el).forEach(h => { h.onclick = () => { const x = l[+h.dataset.i]; to.extra = x.id; to.extra_name = x.name; to.extra_handle = x.handle || ""; draw(); }; });
+  };
+  draw();
+}
+const onoff = (usual, now) => options({ "": "Usual (" + (usual ? "on" : "off") + ")", on: "On", off: "Off" }, now === null ? "" : now ? "on" : "off");
 function edit(c) {
   closeBox(); closeBox.back = document.activeElement;
   const S = D.settings, m = document.createElement("div"), usual = c.order || S.order, sites = { youtube: c.youtube, handle: c.handle, twitch: c.twitch, kick: c.kick };
-  m.className = "modal"; m.innerHTML = '<form class="box" role="dialog" aria-label="' + esc(c.name) + '"><div class="top on">' + pic(c.name, c.image && "/img/" + c.id + ".jpg") + "<div><h2>" + esc(c.name) + '</h2><small>Channel ' + c.num + '</small></div><button type="button" class="btn quiet x" aria-label="Close">Close</button></div>' +
+  m.className = "modal"; m.innerHTML = '<form class="box" role="dialog" aria-label="' + esc(c.name) + '"><div class="top' + (c.best ? " on" : "") + '">' + pic(c.name, c.image && "/img/" + c.id + ".jpg") + "<div><h2>" + esc(c.name) + '</h2><small>Channel ' + c.num + '</small></div><button type="button" class="btn quiet x" aria-label="Close">Close</button></div>' +
     '<div class="two"><label>Name<input name="name" maxlength="60" value="' + esc(c.name) + '" required></label><label>Channel<input name="num" type="number" min="1" max="9999" value="' + c.num + '" required></label></div>' +
     SITES.map(s => "<label>" + NAME[s] + '<input name="' + s + '" value="' + esc(LINK[s](c)) + '" placeholder="Not used" autocomplete="off" spellcheck="false"></label>').join("") +
     '<label>Picture quality<select name="quality">' + options({ "": "Usual (" + QUALITY[S.quality].toLowerCase() + ")", ...QUALITY }, c.quality || "") + "</select></label>" +
-    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + OFFLINE[S.offline].toLowerCase() + ")", ...OFFLINE }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label>' +
+    '<label>When they\'re offline<select name="offline">' + options({ "": "Usual (" + OFFLINE[S.offline].toLowerCase() + ")", ...OFFLINE, extra: "Play another YouTube channel" }, c.offline || "") + '</select><small class="need" hidden>This needs their YouTube channel above.</small></label><div class="second" hidden></div>' +
     '<fieldset><legend>Which site to use when they\'re live on more than one</legend><label class="tick"><input type="checkbox" name="same"' + (c.order ? "" : " checked") + '><span>Usual order (' + S.order.map(s => NAME[s]).join(", ") + ')</span></label><div class="ord"' + (c.order ? "" : " hidden") + "></div></fieldset>" +
-    '<label>Chat over the stream<select name="chat">' + options({ "": "Usual (" + (S.chat ? "on" : "off") + ")", off: "Off", on: "On, in the usual spot", own: "On, in its own spot" }, c.chat === null ? (c.look ? "own" : "") : c.chat ? (c.look ? "own" : "on") : "off") + '</select></label><div class="own" hidden></div>' +
+    '<div class="pair"><label>Chat over the stream<select name="chat">' + onoff(S.chat, c.chat) + '</select></label><label>Show which site it\'s from<select name="mark">' + onoff(S.mark, c.mark) + '</select></label></div>' +
+    '<label class="tick ownt"><input type="checkbox" name="own"' + (c.look ? " checked" : "") + '><span>Different spot and size for this streamer</span></label><div class="own" hidden></div>' +
     '<label class="tick"><input type="checkbox" name="notify"' + (c.notify ? " checked" : "") + "><span>Send a phone alert when they go live" + (S.ntfy.on ? "" : "<small>Alerts are off right now. Turn them on in Settings</small>") + "</span></label>" +
     '<label class="tick"><input type="checkbox" name="on"' + (c.on ? " checked" : "") + '><span>Show this channel in Plex</span></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn quiet x">Cancel</button><button type="button" class="btn quiet red last">Remove</button></div></form>';
   document.body.appendChild(m); document.documentElement.style.overflow = "hidden";
-  const f = $("form", m), get = orderBox($(".ord", m), usual.concat(SITES.filter(s => !usual.includes(s)))), need = () => { $(".need", f).hidden = (f.offline.value || S.offline) !== "videos" || !!f.youtube.value.trim(); };
-  let look = null; const own = () => { const o = $(".own", f), v = f.chat.value === "own"; o.hidden = !v; if (v && !look) look = chatBox(o, c.look || S.look, thumb(c)); }; f.chat.onchange = own; own();
+  const f = $("form", m), get = orderBox($(".ord", m), usual.concat(SITES.filter(s => !usual.includes(s)))), second = { extra: c.extra, extra_name: c.extra_name, extra_handle: c.extra_handle };
+  const need = () => { $(".need", f).hidden = (f.offline.value || S.offline) !== "videos" || !!f.youtube.value.trim(); const o = $(".second", f); o.hidden = f.offline.value !== "extra"; if (!o.hidden && !o.innerHTML) pickSecond(o, second); };
+  let look = null; const three = v => v === "" ? null : v === "on", own = () => {
+    const o = $(".own", f), talk = three(f.chat.value) ?? S.chat, mark = three(f.mark.value) ?? S.mark; $(".ownt", f).hidden = !talk && !mark; o.hidden = !f.own.checked || !talk && !mark;
+    if (!o.hidden && !look) look = chatBox(o, c.look || S.look, thumb(c)); if (look) look.show(talk, mark);
+  }; f.chat.onchange = f.mark.onchange = f.own.onchange = own; own();
   f.same.onchange = () => { $(".ord", f).hidden = f.same.checked; }; f.offline.onchange = f.youtube.oninput = need; need();
   $$(".x", m).forEach(b => { b.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); };
   $(".x", f).focus();
@@ -196,10 +231,10 @@ function edit(c) {
       const v = f[s].value.trim(); if (v === LINK[s](c)) continue;
       if (!v) { sites[s] = ""; if (s === "youtube") sites.handle = ""; continue; }
       const full = /[/.]/.test(v) ? v : { youtube: "youtube.com/@", twitch: "twitch.tv/", kick: "kick.com/" }[s] + v.replace(/^@/, "");
-      const r = (await api("/api/find", { text: full })), hit = r.found.find(x => x.site === s && x.id);
+      const r = await api("/api/find", { text: full }), hit = r.sure === s && r.found[s][0];
       if (r.sure !== s || !hit) throw new Error("That " + NAME[s] + " link is for another site"); sites[s] = hit.id; if (s === "youtube") sites.handle = hit.handle || ""; if (!c.image) c.image = hit.image || "";
     }
-    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, chat: f.chat.value === "" ? null : f.chat.value !== "off", look: f.chat.value === "own" ? look() : null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
+    await api("/api/channel", { id: c.id, name: f.name.value, num: +f.num.value, image: c.image, ...sites, quality: f.quality.value || null, offline: f.offline.value || null, ...second, chat: three(f.chat.value), mark: three(f.mark.value), look: f.own.checked ? look ? look() : c.look : null, order: f.same.checked ? null : get(), notify: f.notify.checked, on: f.on.checked });
     closeBox(); toast("Saved"); await load();
   }); };
 }
@@ -212,7 +247,7 @@ function settings(el) {
     '<label>Picture quality<select name="quality">' + options(QUALITY, s.quality) + '</select><small>If a stream doesn\'t have it, the next one down is used</small></label><label>When they\'re offline<select name="offline">' + options(OFFLINE, s.offline) + "</select></label>" +
     '<label class="tick"><input type="checkbox" name="sponsors"' + (s.sponsors ? " checked" : "") + '><span>Skip sponsor parts in YouTube videos<small>Uses SponsorBlock, where viewers mark them. Not for live streams</small></span></label>' +
     '<label>Streams at once<input name="max" type="number" min="1" max="20" value="' + s.max + '" style="max-width:110px" required><small>Nothing runs unless someone is watching. Plex reads this when you add the tuner</small></label><p class="err" role="alert"></p><button class="btn main">Save</button></form>' +
-    '<form class="card" id="chat"><h2>Chat over the stream</h2><p class="dim">Shows live chat on top of the picture. The server has to redraw the whole video for this, so it uses much more CPU while someone is watching.</p><label class="tick"><input type="checkbox" name="chat"' + (s.chat ? " checked" : "") + '><span>Show chat on every live stream<small>You can also turn it on or off, or move it, for a single streamer</small></span></label><div class="where"></div><p class="err" role="alert"></p><button class="btn main">Save</button><small style="display:block;margin-top:8px">If you\'re watching, it changes within a few seconds</small></form>' +
+    '<form class="card" id="chat"><h2>On the picture</h2><p class="dim">The server has to redraw the whole video for these, so they use more CPU while someone is watching.</p><label class="tick"><input type="checkbox" name="chat"' + (s.chat ? " checked" : "") + '><span>Live chat</span></label><label class="tick"><input type="checkbox" name="mark"' + (s.mark ? " checked" : "") + '><span>Which site it\'s from, like "YouTube"</span></label><p class="dim" style="margin-top:10px">You can change both for a single streamer.</p><div class="where"></div><p class="err" role="alert"></p><button class="btn main">Save</button><small style="display:block;margin-top:8px">If you\'re watching, it changes within a few seconds</small></form>' +
     '<form class="card" id="ntfy"><h2>Phone alerts</h2><p class="dim">Get a message through ntfy when someone goes live. You can turn it off for single streamers.</p><label class="tick"><input type="checkbox" name="on"' + (s.ntfy.on ? " checked" : "") + '><span>Tell me when a streamer goes live</span></label><label>ntfy address<input name="url" value="' + esc(s.ntfy.url) + '" placeholder="https://ntfy.sh/my-streamers" autocomplete="off" spellcheck="false"><small>The server and the topic you follow in the ntfy app</small></label>' +
     '<label>Access token<input name="token" type="password" autocomplete="off" placeholder="' + (s.ntfy.set ? "Saved. Leave empty to keep it" : "Only if your ntfy needs one") + '"></label><p class="err" role="alert"></p><div class="acts"><button class="btn main">Save</button><button type="button" class="btn test">Send a test</button></div></form>' +
     '<form class="card" id="plex"><h2>Plex guide updates</h2><p class="dim">Optional. With this, the guide in Plex changes within a minute or two of someone going live. Without it, channels still play, but the guide only changes when Plex refreshes it.</p><label>Plex address<input name="url" value="' + esc(s.plex.url) + '" placeholder="http://192.168.1.20:32400" autocomplete="off" spellcheck="false"></label>' +
@@ -221,7 +256,8 @@ function settings(el) {
     '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
   const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
   const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, sponsors: f.sponsors.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
-  on("#chat", "Saving", f => save({ chat: f.chat.checked, look: place() })); const live = D.channels.find(c => thumb(c)), place = chatBox($(".where", el), s.look, live && thumb(live));
+  on("#chat", "Saving", f => save({ chat: f.chat.checked, mark: f.mark.checked, look: place() })); const live = D.channels.find(c => thumb(c)), place = chatBox($(".where", el), s.look, live && thumb(live)), cf = $("#chat", el), both = () => { $(".where", cf).hidden = !cf.chat.checked && !cf.mark.checked; place.show(cf.chat.checked, cf.mark.checked); };
+  cf.chat.onchange = cf.mark.onchange = both; both();
   const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
   const n = on("#ntfy", "Saving", async f => { if (f.on.checked && !f.url.value.trim()) throw new Error("Type your ntfy address first"); await save(ntfyPart(f)); f.token.value = ""; });
   $(".test", n).onclick = e => busy(e.target, "Sending", async () => { await api("/api/settings", ntfyPart(n)); await api("/api/ntfy/test", {}); toast("Sent. Check your phone"); });
