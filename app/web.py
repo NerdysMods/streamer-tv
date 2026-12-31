@@ -167,6 +167,12 @@ class App:
             self.config.update(channels=[{**l[i], "num": n, "slot": s} for i, (n, s) in zip(ids, places)])
         return self.tell_plex()
 
+    def meet(self, ip):
+        c = self.config.get()
+        c["plex"]["url"], c["plex_at"] = "", ip
+        if plex.find(c):
+            self.config.update(plex_at=ip)
+
     def tell_plex(self):
         """Channels were added, moved or removed. Update Plex right away if it's connected, or remember that it has to be done."""
         self.config.update(plex_stale=True)
@@ -373,10 +379,10 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def from_plex(self):
-        """Browsers can look at these too, so only remember programs."""
+        """Something read the channel list. If it's a Plex server, remember where it is."""
         ip = self.client_address[0]
         if "Mozilla" not in self.headers.get("User-Agent", "") and ip not in ("127.0.0.1", "::1", self.app.config.d["plex_at"]):
-            self.app.config.update(plex_at=ip)
+            threading.Thread(target=self.app.meet, args=(ip,), daemon=True).start()
 
     def stream(self, slot):
         a, c = self.app, self.app.config.place(slot)
