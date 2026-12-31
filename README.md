@@ -6,13 +6,16 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 
 ## What you get
 
-- **A page to manage it all.** Paste a link or type a name, and it looks for the same person on all three sites.
+- **A page to manage it all.** Type a name or paste a link, and it searches all three sites. Verified channels have a check mark and come first.
 - **One channel per streamer**, even if they stream to several sites at once. You pick which site is used first. If one ends, the next one takes over.
-- **Settings for each streamer:** picture quality, site order, channel number, phone alerts, and what plays when they're offline.
-- **YouTube channels as TV.** When someone is offline, their channel can play their videos back to back, with the titles in the guide.
+- **Settings for each streamer:** picture quality, site order, channel number, phone alerts and more.
+- **When someone is offline**, their channel can show "Offline", play their old streams, play their YouTube videos, or play another YouTube channel, like one with highlights. The guide shows what's on.
+- **It remembers your place.** Videos and old streams play newest first. Turn the TV off halfway, and it picks up there next time. Anything new goes next in line. You can also let it run on a clock, like real TV.
+- **YouTubers who never stream** work too: their channel plays their videos all day.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
 - **Live chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and make its background as see-through as you want. It can be different for each streamer.
+- **Which site it's from**, as a see-through label on the picture. Also optional, and you place it the same way.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when someone goes live.
 
 ## Install
@@ -32,7 +35,7 @@ Open `http://<this machine>:8090`, pick a password, add a streamer, then follow 
 ## Good to know
 
 - Video is passed on as it is, so it needs little CPU. Expect 6 to 8 Mbps for each 1080p stream.
-- Chat is drawn into the picture, so the server has to redo the whole video while someone watches with chat on. That takes several CPU cores for 1080p at 60 fps.
+- Chat and the label are drawn into the picture, so the server has to redo the whole video while someone watches with them on. Expect about 3 CPU cores for 1080p at 60 fps.
 - Plex only looks for new channels when asked. After you add a streamer, scan for channels in Plex's Live TV settings.
 - Without a Plex token, channels still play, but the guide only changes when Plex refreshes it. With one, it changes within a minute or two.
 - You're a bit behind the live stream. You can read chat, but not write in it.
