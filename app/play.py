@@ -321,7 +321,7 @@ def shape(sample):
         return None
     n, _, d = (v.get("r_frame_rate") or "30/1").partition("/")
     fps = round(float(n) / float(d or 1)) if float(d or 1) else 30
-    return v["width"], v["height"], min((25, 30, 50, 60), key=lambda x: abs(x - fps)), int(a.get("sample_rate") or 48000)
+    return v["width"], v["height"], min((25, 30, 50, 60), key=lambda x: abs(x - fps)), int(a.get("sample_rate") or 0) or 48000
 
 
 class Session:
@@ -351,7 +351,11 @@ class Session:
     def still(self, line, until):
         """Show a picture until until() is true. until() may take a moment to answer, but not more than LEAD."""
         w, h, fps, rate = self.shape or (1280, 720, 30, 48000)
-        pieces = screens.clip(self.ch["name"], line, screens.picture(self.ch["image"]), w, h, fps, rate)
+        try:
+            pieces = screens.clip(self.ch["name"], line, screens.picture(self.ch["image"]), w, h, fps, rate)
+        except Exception as e:
+            print("picture:", w, h, fps, rate, repr(e)[:160], flush=True)
+            pieces = screens.clip(self.ch["name"], line, None, 1280, 720, 30, 48000)
         self.playing = line
         i = len(pieces)
         while True:
@@ -391,6 +395,8 @@ class Session:
                 elif b:
                     if fresh:
                         fresh, src.note = False, ""
+                        if self.lead < 0:  # the viewer has been waiting, not racing ahead, so count from here
+                            self.t0 = time.time() - self.join.secs
                     was = self.join.secs
                     self.join.feed(b)
                     self.media += self.join.secs - was
