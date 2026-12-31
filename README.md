@@ -16,7 +16,7 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **YouTubers who never stream** work too: their channel plays their videos all day.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
-- **Live chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and choose how see-through its text and background are. It waits as long as the video is behind, so the two match. It can be different for each streamer.
+- **Chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and choose how see-through its text and background are. It waits as long as the video is behind, so the two match. It can be different for each streamer. Old streams get the chat the site saved with them, played back in time with the video.
 - **Which site it's from**, as a see-through label on the picture. Also optional, and you place it the same way.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when someone goes live.
 

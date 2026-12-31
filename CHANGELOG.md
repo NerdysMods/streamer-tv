@@ -10,6 +10,7 @@ The first public version. Tested with Plex Media Server and real streams from al
 - **When someone is offline:** their YouTube videos, old streams, another channel's videos or an "Offline" picture. It remembers where you stopped and puts new uploads next.
 - **YouTubers who never stream** can be channels too. Sponsor parts are skipped where SponsorBlock knows them.
 - **Live chat over the stream.** You choose where it sits, how big it is, and how see-through its text and background are. It waits as long as the video is behind, so the two match.
+- **Chat on old streams too,** played back from what Twitch, Kick and YouTube saved.
 - **The site's name on the picture,** if you want it.
 - **Phone alerts** through ntfy when someone goes live.
 - **Kick chat** works with Kick's new chat servers, which replaced the old ones in October.
