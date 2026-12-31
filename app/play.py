@@ -13,7 +13,7 @@ class Gone(Exception):
 class Source:
     """One or two programs whose video comes out as MPEG-TS on a pipe."""
 
-    def __init__(self, first, feeder=None):
+    def __init__(self, first, feeder=None, fds=()):
         self.q, self.procs, self.note, self.ended, self.watch = queue.Queue(64), [], "", False, False
         self.log = []
         if feeder:
@@ -21,12 +21,12 @@ class Source:
             m = self._run(first, f.stdout, subprocess.PIPE)
             f.stdout.close()
         else:
-            m = self._run(first, subprocess.DEVNULL, subprocess.PIPE)
+            m = self._run(first, subprocess.DEVNULL, subprocess.PIPE, fds)
         self.main = m
         threading.Thread(target=self._read, daemon=True).start()
 
-    def _run(self, cmd, stdin, stdout):
-        p = subprocess.Popen(cmd, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, start_new_session=True)
+    def _run(self, cmd, stdin, stdout, fds=()):
+        p = subprocess.Popen(cmd, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, start_new_session=True, pass_fds=fds)
         self.procs.append(p)
         threading.Thread(target=self._listen, args=(p,), daemon=True).start()
         return p
@@ -299,13 +299,49 @@ def video_urls(page, quality):
     return d, (int(w), int(h), min((25, 30, 50, 60), key=lambda x: abs(x - (fps or 30))), 44100) if w and h else None, lines[4:6]
 
 
-def video_source(urls, a, b, look=None, size=None):
+def video_source(urls, a, b, look=None, size=None, item=None):
+    """item: an old stream whose saved chat goes over the video."""
+    look = look if look and size and (look["mark"] or look["chat"] and item) else None
+    talk, r, w = bool(look and look["chat"] and item), None, None
+    if talk:
+        r, w = os.pipe()
     cmd = ["ffmpeg", "-hide_banner", "-v", "error"]
     for u in urls:
         cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-readrate", "1", "-readrate_initial_burst", "12", "-ss", "%.2f" % a, "-i", u]
-    ins, pick, code = drawn(look, size, None, len(urls)) if look and size else ([], ["-map", "0:v:0"], ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"])
+    ins, pick, code = drawn(look, size, r, len(urls)) if look else ([], ["-map", "0:v:0"], ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"])
     cmd += ins + pick + ["-map", "%d:a:0" % (len(urls) - 1), "-t", "%.2f" % (b - a), *code, "-c:a", "copy", "-flush_packets", "1", *screens.OUT, "pipe:1"]
-    return Source(cmd)
+    if not talk:
+        return Source(cmd)
+    src = Source(cmd, fds=[r])
+    os.close(r)
+    threading.Thread(target=old_chat, args=(src, w, look, size, item, a), daemon=True).start()
+    return src
+
+
+def old_chat(src, fd, look, size, item, a):
+    """ffmpeg takes one picture for each eighth of a second of video, so counting them says exactly where it is."""
+    room, n, patience = chat.Replay(item, a), 0, 8.0
+    try:
+        _, _, cw, ch = box(look, *size[:2])
+        view = chat.View(room, look, cw, ch, size[1])
+        while src.main.poll() is None and not src.ended:
+            at = a + n / CHAT_FPS
+            room.need = at
+            if patience > 0 and room.have < at:
+                t = time.time()
+                room.wait(at, patience)
+                patience -= time.time() - t
+            b = memoryview(view.frame(at))
+            while b:
+                b = b[os.write(fd, b):]
+            n += 1
+    except OSError:
+        pass
+    except Exception as e:
+        print("old chat picture:", repr(e)[:200], flush=True)
+    finally:
+        room.close()
+        os.close(fd)
 
 
 def shape(sample):
@@ -569,7 +605,7 @@ class Session:
             try:
                 for a, b in left:
                     here[0], self.media = a, 0
-                    src = video_source(urls, a, b, self.picture(self.ch, False, item["site"]), size)
+                    src = video_source(urls, a, b, self.picture(self.ch, item.get("old") and c.usual(self.ch, "chat"), item["site"]), size, item)
                     src.watch = True
                     ok = self.play(src, "Old stream" if item.get("old") else "Video", 10)
                     played = played or ok

@@ -54,7 +54,7 @@ class Room:
             wait = 2 if time.time() - t > 60 else min(60, wait * 2)
             off.wait(wait)
 
-    def add(self, site, name, parts, col="", special=False):
+    def add(self, site, name, parts, col="", special=False, t=None):
         parts = [p for p in parts if p[1]]
         if not name or not parts:
             return
@@ -70,14 +70,14 @@ class Room:
         if out:
             with self.lock:
                 self.n += 1
-                self.msgs.append({"n": self.n, "t": time.time(), "site": site, "name": name.strip()[:40], "color": color(name, col), "parts": out[:80], "special": special})
+                self.msgs.append({"n": self.n, "t": time.time() if t is None else t, "site": site, "name": name.strip()[:40], "color": color(name, col), "parts": out[:80], "special": special})
 
     def recent(self, before, after):
         with self.lock:
             return [m for m in self.msgs if after < m["t"] <= before]
 
     def _more(self, urls):
-        """Emote packs, asked for in the background."""
+        """Emote packs, asked for in the background. Gives back what to wait for."""
         def one(url):
             try:
                 r = sites.web().get(url, timeout=12)
@@ -85,8 +85,7 @@ class Room:
                     self.words.update(packs(url, r.json()))
             except Exception:
                 pass
-        for u in urls:
-            pool.submit(one, u)
+        return [pool.submit(one, u) for u in urls]
 
     def _twitch(self, login, off):
         s = ssl.create_default_context().wrap_socket(socket.create_connection(("irc.chat.twitch.tv", 6697), 10), server_hostname="irc.chat.twitch.tv")
@@ -202,6 +201,160 @@ class Room:
                 if off.wait(wait / (len(got) + 1)):
                     return
             off.wait(wait / (len(got) + 1))
+
+
+class Replay(Room):
+    """The chat a site saved with an old stream. Times here are seconds into the video, and it stays a bit ahead of the viewer."""
+
+    def __init__(self, item, at):
+        super().__init__()
+        self.msgs, self.item = deque(), item
+        self.need, self.have, self.news = at, -1, threading.Condition()
+        threading.Thread(target=self._load, daemon=True).start()
+
+    def close(self):
+        self.closed = True
+        with self.news:
+            self.news.notify_all()
+
+    def wait(self, at, most):
+        """Wait until everything up to this second is here. False if that takes too long."""
+        with self.news:
+            return self.news.wait_for(lambda: self.closed or self.have >= at, most)
+
+    def _load(self):
+        tries = 0
+        while tries < 5 and not self.closed:
+            start = max(0, self.need - 45, self.have)
+            try:
+                for upto, new in getattr(self, "_" + self.item["site"])(start):
+                    for t, *m in new:
+                        if t > start - 1:
+                            self.add(self.item["site"], *m, t=t)
+                    with self.lock:
+                        while self.msgs and self.msgs[0]["t"] < self.need - 300:
+                            self.msgs.popleft()
+                    with self.news:
+                        self.have = max(self.have, upto)
+                        self.news.notify_all()
+                        while not self.closed and self.have >= self.need + 90:
+                            self.news.wait(.3)
+                    if self.closed:
+                        return
+                    if self.have < self.need - 120:
+                        break  # fell far behind, so jump ahead
+                else:
+                    self.have = float("inf")
+                    return
+                tries = 0
+            except Exception as e:
+                tries += 1
+                print("old chat:", self.item["site"], self.item["id"], repr(e)[:160], flush=True)
+                time.sleep(2 * tries)
+
+    def _packs(self, *urls):
+        end = time.time() + 4
+        for f in self._more(["https://7tv.io/v3/emote-sets/global", *urls]):
+            try:
+                f.result(max(0, end - time.time()))
+            except Exception:
+                pass
+
+    def _twitch(self, at):
+        q = "query($v:ID!,$o:Int){video(id:$v){creator{id} comments(contentOffsetSeconds:$o){edges{node{id contentOffsetSeconds commenter{displayName} message{userColor fragments{text emote{emoteID}}}}}pageInfo{hasNextPage}}}}"
+        at, seen, packed = int(at), set(), False
+        while True:
+            r = sites.web().post("https://gql.twitch.tv/gql", headers=sites.TWITCH, json={"query": q, "variables": {"v": self.item["id"], "o": at}}, timeout=12)
+            r.raise_for_status()
+            v = r.json()["data"]["video"]
+            if not packed:
+                packed, i = True, (v.get("creator") or {}).get("id", "0")
+                self._packs("https://7tv.io/v3/users/twitch/" + i, "https://api.betterttv.net/3/cached/emotes/global", "https://api.betterttv.net/3/cached/users/twitch/" + i, "https://api.frankerfacez.com/v1/room/id/" + i)
+            c = v.get("comments") or {"edges": [], "pageInfo": {}}
+            l = [e["node"] for e in c["edges"]]
+            new = [n for n in l if n["id"] not in seen]
+            seen = {n["id"] for n in l}
+            last = l[-1]["contentOffsetSeconds"] if l else at
+            yield last, [(t, (n.get("commenter") or {}).get("displayName") or "", fragments(n["message"]["fragments"]), n["message"].get("userColor") or "") for t, n in spread(new, lambda n: n["contentOffsetSeconds"])]
+            if not c["pageInfo"].get("hasNextPage"):
+                return
+            at = last if last > at else at + 1
+
+    def _kick(self, at):
+        slug = self.item["url"].split("/")[3]
+        c = sites.web().get("https://kick.com/api/v2/channels/" + slug, timeout=12).json()
+        r = sites.web().get("https://kick.com/api/v2/channels/%s/videos" % slug, timeout=15)
+        r.raise_for_status()
+        v = next((v for v in r.json() if (v.get("video") or {}).get("uuid") == self.item["id"]), None)
+        if not v:
+            raise ValueError("this stream isn't in the list anymore")
+        t0 = sites.when(v["start_time"].replace(" ", "T") + "Z")
+        self._packs("https://7tv.io/v3/users/kick/%s" % c["user_id"])
+
+        def part(t):  # the site gives five seconds at a time
+            r = sites.web().get("https://kick.com/api/v2/channels/%s/messages" % c["id"], params={"start_time": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t0 + t))}, timeout=12)
+            r.raise_for_status()
+            return (r.json().get("data") or {}).get("messages") or []
+        at, seen = int(at), set()
+        with ThreadPoolExecutor(4) as four:
+            while at < self.item["secs"]:
+                new = []
+                for l in four.map(part, range(at, at + 20, 5)):
+                    new += [m for m in l if m["id"] not in seen]
+                    seen.update(m["id"] for m in l)
+                new.sort(key=lambda m: m["created_at"])
+                at += 20
+                yield at, [(t, (m.get("sender") or {}).get("username", ""), kick_parts(m.get("content") or ""), ((m.get("sender") or {}).get("identity") or {}).get("color", "")) for t, m in spread(new, lambda m: sites.when(m["created_at"]) - t0)]
+
+    def _youtube(self, at):
+        h = sites.web().get("https://www.youtube.com/watch?v=" + self.item["id"], timeout=15).text
+        ver = re.search(r'"INNERTUBE_CONTEXT_CLIENT_VERSION":"([^"]+)"', h)
+        m = re.search(r"ytInitialData\s*=\s*(\{.+?\});\s*</script>", h, re.S)
+        bar = json.loads(m.group(1))["contents"]["twoColumnWatchNextResults"].get("conversationBar", {}).get("liveChatRenderer") if m and ver else None
+        if not bar:
+            return  # chat was turned off, or it wasn't saved
+
+        def ask(cont, ms):
+            r = sites.web().post("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false", json={"context": {"client": {"clientName": "WEB", "clientVersion": ver.group(1), "hl": "en"}}, "continuation": cont, "currentPlayerState": {"playerOffsetMs": str(int(ms))}}, timeout=15)
+            r.raise_for_status()
+            return r.json().get("continuationContents", {}).get("liveChatContinuation") or {}
+        cont = bar["continuations"][0]["reloadContinuationData"]["continuation"]
+        x = ask(cont, 0)
+        try:  # "Live chat" shows everything, "Top chat" leaves things out
+            cont = x["header"]["liveChatHeaderRenderer"]["viewSelector"]["sortFilterSubMenuRenderer"]["subMenuItems"][-1]["continuation"]["reloadContinuationData"]["continuation"]
+        except (KeyError, IndexError):
+            pass
+        ms = at * 1000
+        while cont:
+            x, new, last = ask(cont, ms), [], ms
+            for a in x.get("actions", []):
+                a = a.get("replayChatItemAction") or {}
+                t = int(a.get("videoOffsetTimeMsec") or 0)
+                last = max(last, t)
+                for b in a.get("actions", []):
+                    g = youtube_message(b["addChatItemAction"]["item"]) if "addChatItemAction" in b else None
+                    if g:
+                        new.append((t / 1000, *g))
+            if not x.get("actions"):
+                return
+            yield last / 1000, new
+            cont, ms = next((c["liveChatReplayContinuationData"]["continuation"] for c in x.get("continuations", []) if "liveChatReplayContinuationData" in c), None), last
+
+
+def spread(l, when):
+    """Sites only save the second, so messages from the same second are given an even share of it."""
+    out, i = [], 0
+    while i < len(l):
+        t, n = when(l[i]), i
+        while n < len(l) and when(l[n]) == t:
+            n += 1
+        out += [(t + k / (n - i), l[i + k]) for k in range(n - i)]
+        i = n
+    return out
+
+
+def fragments(l):
+    return [("img", "https://static-cdn.jtvnw.net/emoticons/v2/%s/default/dark/2.0" % f["emote"]["emoteID"]) if f.get("emote") else ("text", f.get("text") or "") for f in l]
 
 
 KICK_ME = str(uuid.uuid4())
@@ -393,8 +546,9 @@ class View:
         text = m["parts"][0][1] if m["parts"][0][0] == "text" else ""
         return self.look["clean"] and (m["name"].lower() in BOTS or text.startswith("!"))
 
-    def frame(self):
-        now = time.time() - max(0, self.behind() + self.look["nudge"])
+    def frame(self, at=None):
+        """at: seconds into an old stream. Without it, it's live."""
+        now = time.time() - max(0, self.behind() + self.look["nudge"]) if at is None else at
         stay = self.look["stay"]
         l = [m for m in self.room.recent(now, now - (stay or 86400)) if not self.hidden(m)][-60:]
         key = (l[0]["n"] if l else 0, l[-1]["n"] if l else 0, len(l), self.fresh)
