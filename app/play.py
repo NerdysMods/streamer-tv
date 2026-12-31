@@ -292,6 +292,8 @@ class Session:
         self.join = ts.Joiner(self.write)
         self.shape, self.source, self.bad = None, None, {}
         self.room, self.asked, self.site = None, 0, ""
+        self.media = 0           # seconds of the current source that were sent
+        self.tick = None         # called now and then while a source plays
 
     def write(self, b):
         if self.stop:
@@ -329,6 +331,7 @@ class Session:
         """Pass a source on until it ends. True if it played anything."""
         self.source, fresh, got, sample, started = src, True, False, bytearray(), time.time()
         looked = started
+        self.media = 0
         self.join.begin()
         try:
             while True:
@@ -337,6 +340,8 @@ class Session:
                     raise Gone
                 if src.watch and time.time() - looked > 3:  # a video gives way as soon as the streamer goes live
                     looked = time.time()
+                    if self.tick:
+                        self.tick()
                     if self.choices():
                         return got
                 if b is NEW:
@@ -345,7 +350,9 @@ class Session:
                 elif b:
                     if fresh:
                         fresh, src.note = False, ""
+                    was = self.join.secs
                     self.join.feed(b)
+                    self.media += self.join.secs - was
                     if self.join.delta is not None:
                         got, self.playing = True, label
                     if self.shape is None or sample is not None:
@@ -473,42 +480,74 @@ class Session:
             self.still("Can't open the stream. Trying again" if waiting else "Offline right now", back)
 
     def videos(self):
-        """Play old streams or videos on the same schedule the guide shows. Returns when the streamer goes live."""
-        plan, played = self.player.plans, False
-        item, at = plan.now(self.ch), None
+        """Play old streams or videos, in the order the guide shows. Returns when the streamer goes live."""
+        c, plan, played, broke = self.player.config, self.player.plans, False, 0
+        item = plan.now(self.ch)
+        at = max(0, time.time() - item["start"]) if item else 0
         while item:
-            at = max(0, time.time() - item["start"]) if at is None else 0
             if at > item["secs"] - 15:
+                plan.finish(self.ch, item)
                 item, at = plan.after(self.ch, item), 0
-                if not item:
-                    break
-            self.title, self.what = item["title"], "video"
-            ahead = plan.after(self.ch, item)
+                continue
+            self.title, self.what, self.tick = item["title"], "video", None
+            quality = c.usual(self.ch, "quality")
             try:
-                secs, size, urls = self.player.urls(item["url"], self.player.config.usual(self.ch, "quality"), self)
+                secs, size, urls = self.player.urls(item["url"], quality, self)
             except Exception as e:
                 print("video:", self.ch["name"], item["id"], str(e)[:200], flush=True)
                 plan.skip(item["id"])
-                item, at = ahead, 0
-                if not item or not played and plan.failed > 4:
+                item, at = plan.after(self.ch, item), 0
+                if plan.failed > 4:
                     break
                 continue
             end, cuts = secs or item["secs"], []
-            if self.player.config.d["sponsors"] and item["site"] == "youtube":
+            if c.d["sponsors"] and item["site"] == "youtube":
                 try:
                     cuts = sites.sponsors(item["id"])
                 except Exception:
                     pass
+            ahead = plan.after(self.ch, item)
             if ahead:
-                self.player.fetch(ahead["url"], self.player.config.usual(self.ch, "quality"))
-            for a, b in parts(at, end, cuts):
-                src = video_source(urls, a, b, self.picture(self.ch, False, item["site"]), size)
-                src.watch = True
-                if self.play(src, "Old stream" if self.player.config.usual(self.ch, "offline") == "streams" else "Video", 10):
-                    played = True
-                if self.choices():
-                    return True
-            item = ahead
+                self.player.fetch(ahead["url"], quality)
+            item["secs"], here, self.media = int(end), [at], 0
+
+            def spot():
+                """What the viewer has seen: what was sent, minus what is still waiting in front of them, minus a moment to get back into it"""
+                return min(end, max(at, here[0] + self.media - max(0, self.lead) - 3))
+            self.tick = lambda: plan.mark(self.ch, item, spot())
+            plan.mark(self.ch, item, at)
+            left = parts(at, end, cuts)
+            try:
+                for a, b in left:
+                    here[0], self.media = a, 0
+                    src = video_source(urls, a, b, self.picture(self.ch, False, item["site"]), size)
+                    src.watch = True
+                    ok = self.play(src, "Old stream" if c.usual(self.ch, "offline") == "streams" else "Video", 10)
+                    played = played or ok
+                    if self.choices():
+                        plan.mark(self.ch, item, spot(), True)
+                        return True
+                    if not ok or b - a > 60 and self.media < b - a - 45:
+                        break
+                else:
+                    left = []
+            except Gone:
+                plan.mark(self.ch, item, spot(), True)
+                raise
+            self.tick = None
+            if left:  # it broke off somewhere
+                broke += 1
+                self.player.forget(item["url"], quality)
+                if broke < 4:
+                    at = spot()
+                    continue
+                plan.skip(item["id"])
+                if plan.failed > 4:
+                    break
+            else:
+                plan.finish(self.ch, item)
+            item, at, broke = plan.after(self.ch, item), 0, 0  # asked again, because something new may have come out by now
+        self.tick = None
         return played
 
 
@@ -558,6 +597,10 @@ class Player:
 
     def fetch(self, video, quality):
         threading.Thread(target=lambda: self._ask(video, quality), daemon=True).start()
+
+    def forget(self, video, quality):
+        with self.lock:
+            self.cache.pop((video, quality), None)
 
     def _ask(self, video, quality):
         k, now = (video, quality), time.time()

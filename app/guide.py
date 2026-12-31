@@ -33,10 +33,21 @@ def shows(config, watch, plans, c, now=None):
         out.append((start, t, "LIVE: " + v["title"], game, "Live on %s.%s" % (" and ".join(store.NAMES[s] for s in order), " " + game + "." if game else ""), game or "Live stream"))
     end = now + 26 * 3600
     if plans.wanted(c):
+        old = config.usual(c, "offline") == "streams"
         for i in plans.items(c):
             a, b = i["start"], i["start"] + i["secs"]
+            text = "An old stream by %s, on %s." % (c["name"], store.NAMES[i["site"]]) if old else "From %s on YouTube." % (c["extra_name"] or c["name"] if config.usual(c, "offline") == "extra" else c["name"])
+            kind = "Rerun" if old else "Video"
+            if "waits" in i:  # it starts when someone tunes in, so it fills the guide until then
+                m = int(i["waits"])
+                text += " Picks up where you stopped, at %d:%02d:%02d." % (m // 3600, m // 60 % 60, m % 60) if m > 20 else " Starts when you tune in."
+                while t < end:
+                    b = (int(t) // 10800 + 1) * 10800
+                    out.append((t, b, i["title"], "", text, kind))
+                    t = b
+                break
             if b > t + 60 and a < end:
-                out.append((max(a, t), b, i["title"], "", ("An old stream by %s, on %s." % (c["name"], store.NAMES[i["site"]])) if config.usual(c, "offline") == "streams" else "From %s on YouTube." % (c["extra_name"] or c["name"] if config.usual(c, "offline") == "extra" else c["name"]), "Rerun" if config.usual(c, "offline") == "streams" else "Video"))
+                out.append((max(a, t), b, i["title"], "", text, kind))
     if len(out) <= bool(order):
         while t < end:
             b = (int(t) // 10800 + 1) * 10800

@@ -17,6 +17,7 @@ DEFAULTS = {
     "order": list(SITES),      # which site to use when a streamer is live on more than one
     "quality": "1080p60",      # the highest quality to use
     "offline": "screen",       # screen: an "offline" picture. streams: their old streams. videos: their YouTube videos
+    "resume": True,            # old streams and videos: pick up where you left off. False: a schedule that keeps going, like real TV
     "sponsors": True,          # skip the parts of videos that SponsorBlock's users marked as sponsors
     "max": 3,                  # streams at once
     "chat": False,             # show chat over live streams
@@ -28,7 +29,7 @@ DEFAULTS = {
 # None means "same as the usual setting"
 CHANNEL = {"id": "", "num": 0, "name": "", "image": "", "youtube": "", "handle": "", "twitch": "", "kick": "",
            "extra": "", "extra_name": "", "extra_handle": "",  # another YouTube channel to play while they're offline
-           "order": None, "quality": None, "offline": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
+           "order": None, "quality": None, "offline": None, "resume": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
 
 
 def path(name):

@@ -15,6 +15,7 @@ def main():
     config = store.Config()
     p = plans.Plans(config)
     w = watch.Watch(config, p)
+    p.changed = w.changed.set
     app = web.App(config, w, p, play.Player(config, w, p), auth.Sessions())
     threading.Thread(target=w.run, daemon=True).start()
     port = int(os.environ.get("PORT", "8080"))
