@@ -12,6 +12,7 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **YouTube channels as TV.** When someone is offline, their channel can play their videos back to back, with the titles in the guide.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
+- **Live chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and make its background as see-through as you want. It can be different for each streamer.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when someone goes live.
 
 ## Install
@@ -24,14 +25,17 @@ cd streamer-tv
 docker compose up -d --build
 ```
 
+To use another port, first put `PORT=80` (or any other) in a file named `.env` here.
+
 Open `http://<this machine>:8090`, pick a password, add a streamer, then follow the **Add to Plex** tab.
 
 ## Good to know
 
 - Video is passed on as it is, so it needs little CPU. Expect 6 to 8 Mbps for each 1080p stream.
+- Chat is drawn into the picture, so the server has to redo the whole video while someone watches with chat on. That takes several CPU cores for 1080p at 60 fps.
 - Plex only looks for new channels when asked. After you add a streamer, scan for channels in Plex's Live TV settings.
 - Without a Plex token, channels still play, but the guide only changes when Plex refreshes it. With one, it changes within a minute or two.
-- There's no chat, and you're a bit behind the live stream.
+- You're a bit behind the live stream. You can read chat, but not write in it.
 - It doesn't sign in to Twitch, Kick or YouTube, so subscriber-only streams don't work.
 - These sites don't officially support watching this way, and now and then one of them changes something and a site stops working. Updating usually fixes it. Keep it for your own use.
 

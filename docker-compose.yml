@@ -6,7 +6,7 @@ services:
         FRESH: ${FRESH:-0}
     image: streamer-tv
     ports:
-      - "8090:8080"        # open http://<this machine>:8090
+      - "${PORT:-8090}:8080"   # open http://<this machine>:8090. Another port: put PORT=80 in a file named .env
     volumes:
       - data:/data         # your streamers and settings live here
     restart: unless-stopped
