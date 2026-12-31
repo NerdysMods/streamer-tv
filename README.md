@@ -14,6 +14,7 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **When someone is offline**, their channel plays their YouTube videos, or old streams if they have none. You can also have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
 - **It remembers your place.** Videos and old streams play newest first, with anything new next in line, or in random order. Turn the TV off halfway, and it picks up there next time. You can also let it run on a clock, like real TV.
 - **Drag your channels** into the order you want them in Plex.
+- **Keeps Plex up to date** once you connect it: new channels are switched on and the order follows by itself.
 - **YouTubers who never stream** work too: their channel plays their videos all day.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
@@ -45,8 +46,8 @@ Open `http://<this machine>:8090`, pick a password, add a streamer, then follow 
 
 - Video is passed on as it is, so it needs little CPU. Expect 6 to 8 Mbps for each 1080p stream.
 - Chat and the label are drawn into the picture, so the server has to redo the whole video while someone watches with them on. Expect about 3 CPU cores for 1080p at 60 fps.
-- After you add a streamer, switch on the new channel in Plex's Live TV settings. After you move channels around, press Refresh Guide there. The Add to Plex tab has the steps and a link.
-- Without a Plex token, channels still play, but the guide only changes when Plex refreshes it. With one, it changes within a minute or two.
+- Press **Connect Plex** on the Add to Plex tab and approve it once. After that, new and moved channels go to Plex by themselves, and the guide changes within a minute or two of someone going live.
+- Without connecting, everything still plays, but you switch on new channels in Plex's Live TV settings yourself and press Refresh Guide there after changes. The tab has the steps and a link.
 - You're a bit behind the live stream. You can read chat, but not write in it.
 - It doesn't sign in to Twitch, Kick or YouTube, so subscriber-only streams don't work.
 - These sites don't officially support watching this way, and now and then one of them changes something and a site stops working. Updating usually fixes it. Keep it for your own use.
@@ -65,6 +66,6 @@ Every update is listed in [What's new](CHANGELOG.md).
 ## Safety
 
 - The page needs your password. The channel list, guide and streams don't, because Plex can't sign in, so **don't open this port to the internet**.
-- Your Plex and ntfy tokens are kept in the `data` volume, and the page never shows them again.
+- Connecting Plex gives Streamer TV a key to your Plex account. That key and your ntfy token are kept in the `data` volume, and the page never shows them. **Disconnect** removes the key here, and Plex lists it under Authorized Devices, where you can take it back.
 
 It's built on [Streamlink](https://streamlink.github.io), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org).

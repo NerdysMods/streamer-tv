@@ -1,5 +1,16 @@
 # What's new
 
+## 1.2.0 (December 31, 2026)
+
+**New**
+- **Connect Plex.** Press the button and approve it on Plex's own page, once. From then on Streamer TV switches on new channels in Plex, updates the order when you move them, and keeps the guide fresh. No token to copy.
+- **Update Plex now** in Settings and on the Add to Plex page, for when you want to be sure.
+- A note on the front page when Plex doesn't know about your latest changes yet, with a button to fix it.
+
+**Changed**
+- Better steps for doing it by hand. Pressing Refresh Guide is only enough for channels that are already switched on in Plex. New ones have to be ticked there first, and the old message left that out.
+- When Plex is connected, turn channels off in Streamer TV and not in Plex. Streamer TV switches them back on there otherwise.
+
 ## 1.1.0 (December 31, 2026)
 
 **New**
