@@ -225,7 +225,7 @@ class Replay(Room):
     def _load(self):
         tries = 0
         while tries < 5 and not self.closed:
-            start = max(0, self.need - 45, self.have)
+            start = max(0, self.need - 20, self.have)
             try:
                 for upto, new in getattr(self, "_" + self.item["site"])(start):
                     for t, *m in new:
@@ -253,7 +253,7 @@ class Replay(Room):
                 time.sleep(2 * tries)
 
     def _packs(self, *urls):
-        end = time.time() + 4
+        end = time.time() + 2.5
         for f in self._more(["https://7tv.io/v3/emote-sets/global", *urls]):
             try:
                 f.result(max(0, end - time.time()))
@@ -533,8 +533,7 @@ def mark(name, dot, look, screen):
 class View:
     """Draws a room with one look. frame() gives raw RGBA bytes."""
 
-    def __init__(self, room, look, w, h, screen, behind=lambda: 8):
-        self.behind = behind  # how many seconds chat has to wait to match the video
+    def __init__(self, room, look, w, h, screen):
         self.room, self.look, self.w, self.h = room, look, w, h
         self.px = max(9, round(screen * .024 * look["size"] / 100))
         self.cache, self.key, self.bytes, self.fresh = {}, None, b"", 0
@@ -546,9 +545,8 @@ class View:
         text = m["parts"][0][1] if m["parts"][0][0] == "text" else ""
         return self.look["clean"] and (m["name"].lower() in BOTS or text.startswith("!"))
 
-    def frame(self, at=None):
-        """at: seconds into an old stream. Without it, it's live."""
-        now = time.time() - max(0, self.behind() + self.look["nudge"]) if at is None else at
+    def frame(self, now):
+        """The chat as it was at this time: a moment ago for a live stream, seconds into the video for an old one."""
         stay = self.look["stay"]
         l = [m for m in self.room.recent(now, now - (stay or 86400)) if not self.hidden(m)][-60:]
         key = (l[0]["n"] if l else 0, l[-1]["n"] if l else 0, len(l), self.fresh)

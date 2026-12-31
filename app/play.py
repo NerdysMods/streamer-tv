@@ -124,6 +124,11 @@ def box(look, vw, vh):
     return min(int(vw * look["x"] / 100) // 2 * 2, vw - w), min(int(vh * look["y"] / 100) // 2 * 2, vh - h), w, h
 
 
+def chat_clock(last, newest):
+    """The next picture's time: an eighth of a second on, but never past what's new, and never more than a lump behind."""
+    return min(newest, max(last + 1 / CHAT_FPS, newest - 8))
+
+
 class Live(Source):
     """A live stream. look() says what to draw over it right now, or None for nothing. It can change while playing."""
 
@@ -179,16 +184,19 @@ class Live(Source):
         if talk:
             os.close(r)
             _, _, cw, ch = box(look, *self.size[:2])
-            threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1], lambda: self.behind)), daemon=True).start()
+            threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1])), daemon=True).start()
         p.done = threading.Event()
         threading.Thread(target=self._out, args=(p,), daemon=True).start()
         return p
 
     def _chat(self, p, fd, view):
-        """ffmpeg takes a picture whenever it needs the next one, so this always has the newest ready."""
+        """ffmpeg takes one picture for each eighth of a second of video. Live video comes in lumps of a few seconds, so the
+        chat's clock counts along with the pictures. Otherwise every lump would show its messages all at once."""
+        at = 0
         try:
             while p.poll() is None and not self.ended:
-                b = memoryview(view.frame())
+                at = chat_clock(at, time.time() - max(0, self.behind + view.look["nudge"]))
+                b = memoryview(view.frame(at))
                 while b:
                     b = b[os.write(fd, b):]
         except OSError:
@@ -320,7 +328,7 @@ def video_source(urls, a, b, look=None, size=None, item=None):
 
 def old_chat(src, fd, look, size, item, a):
     """ffmpeg takes one picture for each eighth of a second of video, so counting them says exactly where it is."""
-    room, n, patience = chat.Replay(item, a), 0, 8.0
+    room, n, patience = chat.Replay(item, a), 0, 4.0
     try:
         _, _, cw, ch = box(look, *size[:2])
         view = chat.View(room, look, cw, ch, size[1])
