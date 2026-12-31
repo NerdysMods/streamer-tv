@@ -60,8 +60,9 @@ class App:
             now = [s for s in guide.shows(self.config, self.watch, self.plans, x) if s[0] <= time.time() < s[1]] if x["on"] else []
             on = self.watch.state(x["id"])
             order = self.config.usual(x, "order")
+            mine = self.plans.items(x) if x["on"] and self.plans.wanted(x) else []
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
-                          "now": now[0][2] if now else "", "waits": next((i["waits"] for i in self.plans.items(x) if "waits" in i), None) if x["on"] and self.plans.wanted(x) else None, "problems": self.watch.problems(x["id"])})
+                          "now": now[0][2] if now else "", "waits": next((i["waits"] for i in mine if "waits" in i), None), "old": bool(mine and mine[0].get("old")), "problems": self.watch.problems(x["id"])})
         return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent,
                 "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "resume": c["resume"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
@@ -138,7 +139,7 @@ class App:
             raise Bad("Channel %d is already taken" % n["num"])
         if n["order"] is not None:
             site_order(n["order"])
-        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "screen", "streams", "videos", "extra"):
+        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "auto", "screen", "streams", "videos", "extra"):
             raise Bad("That setting doesn't look right")
         n["look"] = None if n["look"] is None else chat_look(n["look"])
         n["extra_name"] = str(n["extra_name"])[:60]
@@ -171,7 +172,7 @@ class App:
                 raise Bad("Pick a quality from the list")
             new["quality"] = b["quality"]
         if "offline" in b:
-            if b["offline"] not in ("screen", "streams", "videos"):
+            if b["offline"] not in ("auto", "screen", "streams", "videos"):
                 raise Bad("Pick one from the list")
             new["offline"] = b["offline"]
         if "sponsors" in b:

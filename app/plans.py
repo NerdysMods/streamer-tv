@@ -17,7 +17,7 @@ class Plans:
         self.changed = lambda: None
 
     def wanted(self, ch):
-        return {"streams": True, "videos": bool(ch["youtube"]), "extra": bool(ch["extra"])}.get(self.config.usual(ch, "offline"), False)
+        return {"auto": True, "streams": True, "videos": bool(ch["youtube"]), "extra": bool(ch["extra"])}.get(self.config.usual(ch, "offline"), False)
 
     def source(self, ch):
         """Changes whenever the schedule has to be made again."""
@@ -28,11 +28,18 @@ class Plans:
         if how in ("videos", "extra"):
             return sites.videos(ch["youtube" if how == "videos" else "extra"])
         err = None
+        if how == "auto" and ch["youtube"]:
+            try:
+                l = sites.videos(ch["youtube"])
+                if l:
+                    return l
+            except Exception as e:
+                err = e
         for s in self.config.usual(ch, "order"):
             try:
                 l = sites.streams(s, ch[s])
                 if l:
-                    return l
+                    return [{**v, "old": True} for v in l]
             except Exception as e:
                 err = e
         if err:

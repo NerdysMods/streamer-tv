@@ -16,7 +16,7 @@ DEFAULTS = {
     "channels": [],            # see CHANNEL
     "order": list(SITES),      # which site to use when a streamer is live on more than one
     "quality": "1080p60",      # the highest quality to use
-    "offline": "screen",       # screen: an "offline" picture. streams: their old streams. videos: their YouTube videos
+    "offline": "auto",         # auto: their YouTube videos, or old streams if there are none. screen: an "offline" picture. streams or videos: only that
     "resume": True,            # old streams and videos: pick up where you left off. False: a schedule that keeps going, like real TV
     "sponsors": True,          # skip the parts of videos that SponsorBlock's users marked as sponsors
     "max": 3,                  # streams at once

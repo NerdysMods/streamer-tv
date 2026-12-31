@@ -33,9 +33,9 @@ def shows(config, watch, plans, c, now=None):
         out.append((start, t, "LIVE: " + v["title"], game, "Live on %s.%s" % (" and ".join(store.NAMES[s] for s in order), " " + game + "." if game else ""), game or "Live stream"))
     end = now + 26 * 3600
     if plans.wanted(c):
-        old = config.usual(c, "offline") == "streams"
         for i in plans.items(c):
             a, b = i["start"], i["start"] + i["secs"]
+            old = i.get("old")
             text = "An old stream by %s, on %s." % (c["name"], store.NAMES[i["site"]]) if old else "From %s on YouTube." % (c["extra_name"] or c["name"] if config.usual(c, "offline") == "extra" else c["name"])
             kind = "Rerun" if old else "Video"
             if "waits" in i:  # it starts when someone tunes in, so it fills the guide until then

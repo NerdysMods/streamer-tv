@@ -522,7 +522,7 @@ class Session:
                     here[0], self.media = a, 0
                     src = video_source(urls, a, b, self.picture(self.ch, False, item["site"]), size)
                     src.watch = True
-                    ok = self.play(src, "Old stream" if c.usual(self.ch, "offline") == "streams" else "Video", 10)
+                    ok = self.play(src, "Old stream" if item.get("old") else "Video", 10)
                     played = played or ok
                     if self.choices():
                         plan.mark(self.ch, item, spot(), True)
@@ -626,7 +626,7 @@ class Player:
         t.start()
         t.join(.05)
         done = lambda: bool(box) and box[0]["ev"].is_set()
-        until = time.time() + 5
+        until = time.time() + 9
         while not done() and time.time() < until and session.lead > .7 or not done() and session.join.start is None and time.time() < until:
             time.sleep(.1)
         if not done():
