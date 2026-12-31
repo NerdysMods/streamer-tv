@@ -4,19 +4,27 @@ Watch Twitch, Kick and YouTube streamers as live TV channels in Plex. Each strea
 
 It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like antenna channels. **Nothing plays in the background:** a stream starts when you pick its channel and stops when you leave.
 
+![The page with your streamers](docs/home.png)
+
 ## What you get
 
 - **A page to manage it all.** Type a name or paste a link, and it searches all three sites. Verified channels have a check mark and come first.
 - **One channel per streamer**, even if they stream to several sites at once. You pick which site is used first. If one ends, the next one takes over.
 - **Settings for each streamer:** picture quality, site order, channel number, phone alerts and more.
-- **When someone is offline**, their channel can show "Offline", play their old streams, play their YouTube videos, or play another YouTube channel, like one with highlights. The guide shows what's on.
+- **When someone is offline**, their channel plays their YouTube videos, or old streams if they have none. You can also have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
 - **It remembers your place.** Videos and old streams play newest first. Turn the TV off halfway, and it picks up there next time. Anything new goes next in line. You can also let it run on a clock, like real TV.
 - **YouTubers who never stream** work too: their channel plays their videos all day.
 - **Ad breaks** on Twitch show a "back in a moment" picture, and the stream returns as soon as they end. It can't make them shorter.
 - **Sponsor parts** in YouTube videos are skipped where [SponsorBlock](https://sponsor.ajay.app) knows them.
-- **Live chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and make its background as see-through as you want. It can be different for each streamer.
+- **Live chat over the stream**, if you want it. Drag it where you like, make it bigger or smaller, and choose how see-through its text and background are. It waits as long as the video is behind, so the two match. It can be different for each streamer.
 - **Which site it's from**, as a see-through label on the picture. Also optional, and you place it the same way.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when someone goes live.
+
+| Chat over the stream | Settings for one streamer |
+|---|---|
+| ![Chat over a stream](docs/chat.png) | ![Placing the chat](docs/place.png) |
+
+These pictures show made-up streamers.
 
 ## Install
 

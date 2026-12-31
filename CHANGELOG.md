@@ -1,5 +1,16 @@
 # What's new
 
-## 0.1.0 (December 31, 2026)
+## 1.0.0 (December 31, 2026)
 
-First version.
+The first public version. Tested with Plex Media Server and real streams from all three sites.
+
+- **Streamers as TV channels.** Add people from Twitch, Kick and YouTube on one page, and each gets a channel in Plex Live TV with a guide that shows who's live. A stream only runs while someone watches it.
+- **One channel for someone who streams on several sites.** YouTube is used first unless you change it, and the next site takes over if one ends. Quality, site order and everything else can be set for each streamer.
+- **Search** that shows check marks for verified channels and puts them first.
+- **When someone is offline:** their YouTube videos, old streams, another channel's videos or an "Offline" picture. It remembers where you stopped and puts new uploads next.
+- **YouTubers who never stream** can be channels too. Sponsor parts are skipped where SponsorBlock knows them.
+- **Live chat over the stream.** You choose where it sits, how big it is, and how see-through its text and background are. It waits as long as the video is behind, so the two match.
+- **The site's name on the picture,** if you want it.
+- **Phone alerts** through ntfy when someone goes live.
+- **Kick chat** works with Kick's new chat servers, which replaced the old ones in October.
+- A stream that gets stuck starts again by itself after a minute.
