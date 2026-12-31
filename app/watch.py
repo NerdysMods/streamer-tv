@@ -59,12 +59,24 @@ class Watch:
                     raise sites.NotFound
             else:
                 r = getattr(sites, site)(c[site])
+            self.badge(c, r.get("verified"))
             return self._set(c, site, r["live"])
         except sites.NotFound:
             self._set(c, site, err="No such channel there anymore")
         except Exception as e:
             self._set(c, site, err=type(e).__name__ + ": " + str(e)[:120])
         return False
+
+    def badge(self, c, yes):
+        """Remember that a site says this is the real one."""
+        if yes and not c.get("verified"):
+            c["verified"] = True
+            with store.LOCK:
+                l = self.config.get()["channels"]
+                for x in l:
+                    if x["id"] == c["id"]:
+                        x["verified"] = True
+                self.config.update(channels=l)
 
     def _twitch(self, chans):
         try:
@@ -77,8 +89,10 @@ class Watch:
             u = r.get(c["twitch"])
             if not u:
                 self._set(c, "twitch", err="No such channel there anymore")
-            elif self._set(c, "twitch", u["live"]):
-                self.check_now(c["id"], skip="twitch")
+            else:
+                self.badge(c, u.get("verified"))
+                if self._set(c, "twitch", u["live"]):
+                    self.check_now(c["id"], skip="twitch")
 
     def check_now(self, cid, skip="", age=15):
         """Ask every site about one channel right away, unless that just happened."""

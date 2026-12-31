@@ -1,5 +1,5 @@
 """Reads live chat from Twitch, Kick and YouTube (no account needed) and draws it as a see-through picture."""
-import io, json, re, socket, ssl, threading, time
+import io, json, os, re, socket, ssl, tempfile, threading, time
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from . import sites
@@ -311,6 +311,27 @@ def emoji(text, size):
     with piclock:
         pictures[k] = im
     return im
+
+
+def mark(name, dot, look, screen):
+    """The site's name as a see-through picture on disk: (path, width, height)"""
+    from PIL import Image, ImageDraw
+    h = max(12, round(screen * look["ms"] / 100))
+    px = max(9, round(h * .62))
+    f, edge = font("bold", px), max(1, round(px * .07))
+    w = round(h * .85 + f.getlength(name) + h * .35)
+    path = os.path.join(tempfile.gettempdir(), "mark-%s-%d-%d.png" % (name, h, int(look["mo"])))
+    if not os.path.exists(path):
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((0, 0, w - 1, h - 1), h / 2, fill=(10, 12, 16, 120))
+        r = h * .17
+        d.ellipse((h * .48 - r, h / 2 - r, h * .48 + r, h / 2 + r), fill=dot)
+        d.text((h * .85, h / 2), name, font=f, fill="#f5f7fa", anchor="lm", stroke_width=edge, stroke_fill=(0, 0, 0, 160))
+        im.putalpha(im.getchannel("A").point(lambda a: int(a * look["mo"] / 100)))
+        im.save(path + ".tmp", "PNG")
+        os.replace(path + ".tmp", path)
+    return path, w, h
 
 
 class View:

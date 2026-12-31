@@ -1,4 +1,4 @@
-"""The schedule of a channel that plays its YouTube videos: which video is on at what time."""
+"""The schedule of a channel that plays old streams or videos while the streamer is offline: what is on at what time."""
 import threading, time
 from . import sites, store
 
@@ -12,28 +12,48 @@ class Plans:
         self.busy, self.bad = set(), {}
 
     def wanted(self, ch):
-        return bool(ch["youtube"]) and self.config.usual(ch, "offline") == "videos"
+        return {"streams": True, "videos": bool(ch["youtube"]), "extra": bool(ch["extra"])}.get(self.config.usual(ch, "offline"), False)
+
+    def source(self, ch):
+        """Changes whenever the schedule has to be made again."""
+        return repr([self.config.usual(ch, "offline"), self.config.usual(ch, "order"), ch["youtube"], ch["twitch"], ch["kick"], ch["extra"]])
+
+    def ask(self, ch):
+        how = self.config.usual(ch, "offline")
+        if how in ("videos", "extra"):
+            return sites.videos(ch["youtube" if how == "videos" else "extra"])
+        err = None
+        for s in self.config.usual(ch, "order"):
+            try:
+                l = sites.streams(s, ch[s])
+                if l:
+                    return l
+            except Exception as e:
+                err = e
+        if err:
+            raise err
+        return []
 
     def refresh(self, ch):
         """Ask YouTube for the newest videos every few hours, and keep the schedule filled a day ahead."""
         cid, now = ch["id"], time.time()
         with self.lock:
             p = self.d.get(cid)
-            if not p or p["yt"] != ch["youtube"]:
-                p = self.d[cid] = {"yt": ch["youtube"], "got": 0, "tried": 0, "list": [], "items": [], "done": []}
+            src = self.source(ch)
+            if not p or p.get("src") != src:
+                p = self.d[cid] = {"src": src, "got": 0, "tried": 0, "list": [], "items": [], "done": []}
             ask = now - p["got"] > FRESH and now - p.get("tried", 0) > 600 and cid not in self.busy
             if ask:
                 self.busy.add(cid)
                 p["tried"] = now
         if ask:
             try:
-                new = sites.videos(ch["youtube"])
+                new = self.ask(ch)
                 with self.lock:
                     known = {v["id"] for v in p["list"]}
                     if known and any(v["id"] not in known for v in new):  # new uploads go on next, not a day from now
                         p["items"] = [i for i in p["items"] if i["start"] < now + 900]
-                    if new:
-                        p["list"] = new
+                    p["list"] = new
                     p["got"] = now
             except Exception as e:
                 print("videos:", ch["name"], str(e)[:200], flush=True)
@@ -58,7 +78,7 @@ class Plans:
             if v is None:  # everything was shown, start over
                 p["done"] = done = []
                 v = next((v for v in good if v["id"] not in {i["id"] for i in items[-(len(good) - 1):]} or len(good) == 1), good[0])
-            items.append({"start": t, "id": v["id"], "title": v["title"], "secs": v["secs"]})
+            items.append({"start": t, **v})
             p["done"] = done + [v["id"]]
             t += v["secs"]
             changed = True
@@ -67,7 +87,8 @@ class Plans:
 
     def items(self, ch):
         with self.lock:
-            return list(self.d.get(ch["id"], {}).get("items", []))
+            p = self.d.get(ch["id"], {})
+            return list(p.get("items", [])) if p.get("src") == self.source(ch) else []
 
     def now(self, ch):
         self.failed = 0
@@ -75,7 +96,7 @@ class Plans:
             self.refresh(ch)
         t = time.time()
         with self.lock:
-            if ch["id"] in self.d:
+            if self.items(ch):
                 self._fill(self.d[ch["id"]], t)
         return next((i for i in self.items(ch) if i["start"] <= t < i["start"] + i["secs"]), None)
 

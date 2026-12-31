@@ -90,18 +90,32 @@ class Source:
 
 COPY = ["ffmpeg", "-hide_banner", "-v", "error", "-fflags", "+genpts+discardcorrupt", "-probesize", "3M", "-analyzeduration", "3M", "-f", "mpegts", "-i", "pipe:0",
         "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-flush_packets", "1", *screens.OUT, "pipe:1"]
-NEW = object()   # in a source's queue: what follows starts over, because the chat was moved or turned on or off
+NEW = object()   # in a source's queue: what follows starts over, because what's drawn over the video changed
 CHAT_FPS = 8
 
 
-def with_chat(look, size, fd):
-    """The same, but with a picture of the chat laid over the video. This has to redo the whole video, so it needs real CPU."""
+def drawn(look, size, fd, first):
+    """Extra inputs and filters that lay the chat and the site's name over the video. This redoes the whole video, so it needs real CPU."""
     vw, vh, fps, _ = size
-    x, y, w, h = box(look, vw, vh)
+    ins, chain, last, n = [], [], "[0:v:0]", first
+    if fd is not None:
+        x, y, w, h = box(look, vw, vh)
+        ins += ["-thread_queue_size", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-r", str(CHAT_FPS), "-i", "pipe:%d" % fd]
+        chain.append("%s[%d:v]overlay=%d:%d:eof_action=pass:format=yuv420[c]" % (last, n, x, y))
+        last, n = "[c]", n + 1
+    if look["mark"]:
+        path, w, h = chat.mark(store.NAMES[look["mark"]], chat.DOT[look["mark"]], look, vh)
+        x, y = min(int(vw * look["mx"] / 100), max(0, vw - w)), min(int(vh * look["my"] / 100), max(0, vh - h))
+        ins += ["-i", path]
+        chain.append("%s[%d:v]overlay=%d:%d:eof_action=repeat:format=yuv420[m]" % (last, n, x, y))
+        last = "[m]"
+    return ins, ["-filter_complex", ";".join(chain), "-map", last], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "10M", "-bufsize", "16M", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(fps * 2)]
+
+
+def with_look(look, size, fd):
+    ins, pick, code = drawn(look, size, fd, 1)
     return ["ffmpeg", "-hide_banner", "-v", "error", "-fflags", "+genpts+discardcorrupt", "-probesize", "3M", "-analyzeduration", "3M", "-thread_queue_size", "256", "-f", "mpegts", "-i", "pipe:0",
-            "-thread_queue_size", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (w, h), "-r", str(CHAT_FPS), "-i", "pipe:%d" % fd,
-            "-filter_complex", "[0:v:0][1:v]overlay=%d:%d:eof_action=pass:format=yuv420[v]" % (x, y), "-map", "[v]", "-map", "0:a:0", "-c:a", "copy",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "10M", "-bufsize", "16M", "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(fps * 2), "-flush_packets", "1", *screens.OUT, "pipe:1"]
+            *ins, *pick, "-map", "0:a:0", "-c:a", "copy", *code, "-flush_packets", "1", *screens.OUT, "pipe:1"]
 
 
 def box(look, vw, vh):
@@ -111,7 +125,7 @@ def box(look, vw, vh):
 
 
 class Live(Source):
-    """A live stream. look() says how the chat should look right now, or None for no chat. It can change while playing."""
+    """A live stream. look() says what to draw over it right now, or None for nothing. It can change while playing."""
 
     def __init__(self, feeder, look=lambda: None, room=None):
         self.q, self.procs, self.note, self.ended, self.watch, self.log = queue.Queue(64), [], "", False, False, []
@@ -128,13 +142,14 @@ class Live(Source):
 
     def _start(self, look):
         r = w = None
-        if look:
+        talk = bool(look and look["chat"])
+        if talk:
             r, w = os.pipe()
-        cmd = with_chat(look, self.size, r) if look else COPY
-        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=[r] if look else [])
+        cmd = with_look(look, self.size, r) if look else COPY
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, pass_fds=[r] if talk else [])
         self.procs.append(p)
         threading.Thread(target=self._listen, args=(p,), daemon=True).start()
-        if look:
+        if talk:
             os.close(r)
             _, _, cw, ch = box(look, *self.size[:2])
             threading.Thread(target=self._chat, args=(p, w, chat.View(self.room, look, cw, ch, self.size[1])), daemon=True).start()
@@ -230,21 +245,25 @@ def live_source(site, ref, quality, look=lambda: None, room=None):
                  "--stream-sorting-excludes", ">" + quality, url, "best"], look, room)
 
 
-def video_urls(video, quality):
+def video_urls(page, quality):
+    """Where a video really is: (seconds, (width, height, fps, sound rate), [addresses])"""
     h, fps = re.match(r"(\d+)p(\d*)", quality).groups()
-    pick = "bv*[vcodec^=avc1][height<=%s]%s+ba[acodec^=mp4a]/b[vcodec^=avc1]" % (h, "[fps<=30]" if fps == "30" else "")
-    p = subprocess.run(["yt-dlp", "--no-warnings", "--no-playlist", "-f", pick, "--print", "%(duration)s", "--print", "urls", "https://www.youtube.com/watch?v=" + video], capture_output=True, text=True, timeout=60)
+    top = "[height<=%s]%s" % (h, "[fps<=?31]" if fps == "30" else "")
+    pick = "bv*[vcodec^=avc1]%s+ba[acodec^=mp4a]/b%s/b[height<=%s]/b" % (top, top, h) if "youtube.com" in page else "b%s/b[height<=%s]/b" % (top, h)
+    p = subprocess.run(["yt-dlp", "--no-warnings", "--no-playlist", "-f", pick, "--print", "%(duration)s %(width)s %(height)s %(fps)s", "--print", "urls", page], capture_output=True, text=True, timeout=60)
     lines = p.stdout.split()
-    if p.returncode or len(lines) < 2:
+    if p.returncode or len(lines) < 5:
         raise RuntimeError((p.stderr.strip().splitlines() or ["yt-dlp gave nothing"])[-1][:200])
-    return float(lines[0]) if re.fullmatch(r"[\d.]+", lines[0]) else 0, lines[1:3]
+    d, w, h, fps = (float(x) if re.fullmatch(r"[\d.]+", x) else 0 for x in lines[:4])
+    return d, (int(w), int(h), min((25, 30, 50, 60), key=lambda x: abs(x - (fps or 30))), 44100) if w and h else None, lines[4:6]
 
 
-def video_source(urls, a, b):
+def video_source(urls, a, b, look=None, size=None):
     cmd = ["ffmpeg", "-hide_banner", "-v", "error"]
     for u in urls:
         cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-readrate", "1", "-readrate_initial_burst", "12", "-ss", "%.2f" % a, "-i", u]
-    cmd += ["-map", "0:v:0", "-map", "%d:a:0" % (len(urls) - 1), "-t", "%.2f" % (b - a), "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-flush_packets", "1", *screens.OUT, "pipe:1"]
+    ins, pick, code = drawn(look, size, None, len(urls)) if look and size else ([], ["-map", "0:v:0"], ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"])
+    cmd += ins + pick + ["-map", "%d:a:0" % (len(urls) - 1), "-t", "%.2f" % (b - a), *code, "-c:a", "copy", "-flush_packets", "1", *screens.OUT, "pipe:1"]
     return Source(cmd)
 
 
@@ -374,16 +393,16 @@ class Session:
         return None
 
     def look(self):
-        """How the chat should look right now, or None for no chat. Asked many times a second, so it only looks every second."""
+        """What to draw over the video right now, or None for nothing. Asked many times a second, so it only looks every second."""
         now = time.time()
         if now - self.asked > 1:
             self.asked = now
             c = self.player.config
             ch = c.channel(self.ch["id"]) or self.ch
-            self.now_look = {**store.LOOK, **c.usual(ch, "look")} if c.usual(ch, "chat") else None
+            self.now_look = self.picture(ch, c.usual(ch, "chat"), self.site)
             state = self.player.watch.state(ch["id"])
             want = {}
-            if self.now_look:
+            if self.now_look and self.now_look["chat"]:
                 self.room = self.room or chat.Room()
                 for s, v in state.items():
                     if v and ch[s] and (s == self.site or self.now_look["from"] == "all"):
@@ -391,6 +410,11 @@ class Session:
             if self.room:
                 self.room.want(want)
         return self.now_look
+
+    def picture(self, ch, talk, site):
+        c = self.player.config
+        mark = site if c.usual(ch, "mark") else ""
+        return {**store.LOOK, **c.usual(ch, "look"), "chat": bool(talk), "mark": mark} if talk or mark else None
 
     def room_(self):
         self.look()
@@ -428,7 +452,7 @@ class Session:
                 self.player.watch.check_now(self.ch["id"])
                 continue
             self.what = ""
-            if self.player.config.usual(self.ch, "offline") == "videos" and self.ch["youtube"] and self.bad.get("videos", 0) < time.time():
+            if self.player.plans.wanted(self.ch) and self.bad.get("videos", 0) < time.time():
                 if self.videos():
                     continue
                 self.bad["videos"] = time.time() + 300
@@ -449,7 +473,7 @@ class Session:
             self.still("Can't open the stream. Trying again" if waiting else "Offline right now", back)
 
     def videos(self):
-        """Play the channel's videos on the same schedule the guide shows. Returns when the streamer goes live."""
+        """Play old streams or videos on the same schedule the guide shows. Returns when the streamer goes live."""
         plan, played = self.player.plans, False
         item, at = plan.now(self.ch), None
         while item:
@@ -461,7 +485,7 @@ class Session:
             self.title, self.what = item["title"], "video"
             ahead = plan.after(self.ch, item)
             try:
-                secs, urls = self.player.urls(item["id"], self.player.config.usual(self.ch, "quality"), self)
+                secs, size, urls = self.player.urls(item["url"], self.player.config.usual(self.ch, "quality"), self)
             except Exception as e:
                 print("video:", self.ch["name"], item["id"], str(e)[:200], flush=True)
                 plan.skip(item["id"])
@@ -470,17 +494,17 @@ class Session:
                     break
                 continue
             end, cuts = secs or item["secs"], []
-            if self.player.config.d["sponsors"]:
+            if self.player.config.d["sponsors"] and item["site"] == "youtube":
                 try:
                     cuts = sites.sponsors(item["id"])
                 except Exception:
                     pass
             if ahead:
-                self.player.fetch(ahead["id"], self.player.config.usual(self.ch, "quality"))
+                self.player.fetch(ahead["url"], self.player.config.usual(self.ch, "quality"))
             for a, b in parts(at, end, cuts):
-                src = video_source(urls, a, b)
+                src = video_source(urls, a, b, self.picture(self.ch, False, item["site"]), size)
                 src.watch = True
-                if self.play(src, "Video", 10):
+                if self.play(src, "Old stream" if self.player.config.usual(self.ch, "offline") == "streams" else "Video", 10):
                     played = True
                 if self.choices():
                     return True

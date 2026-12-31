@@ -8,24 +8,27 @@ NAMES = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick"}
 QUALITY = ("1080p60", "1080p30", "720p60", "720p30", "480p", "360p")
 # x, y, w, h: percent of the screen. size: text size in percent. back: how dark the background is. from: same (the site you watch) or all
 # delay: chat is ahead of the video, so hold it back. stay: seconds until a message fades, 0 for never. clean: hide bots and !commands
-LOOK = {"x": 71, "y": 4, "w": 28, "h": 62, "size": 100, "back": 35, "from": "same", "delay": 12, "stay": 0, "clean": True}
+LOOK = {"x": 71, "y": 4, "w": 28, "h": 62, "size": 100, "back": 35, "from": "same", "delay": 12, "stay": 0, "clean": True,
+        "mx": 2, "my": 90, "ms": 5, "mo": 60}  # the site's name: where, how tall (percent of the screen) and how solid (percent)
 DEFAULTS = {
     "password": None,          # salted hash, set on the first visit
     "device": "",              # made up once, so Plex always sees the same tuner
     "channels": [],            # see CHANNEL
     "order": list(SITES),      # which site to use when a streamer is live on more than one
     "quality": "1080p60",      # the highest quality to use
-    "offline": "screen",       # screen: an "offline" picture. videos: play the channel's YouTube videos
+    "offline": "screen",       # screen: an "offline" picture. streams: their old streams. videos: their YouTube videos
     "sponsors": True,          # skip the parts of videos that SponsorBlock's users marked as sponsors
     "max": 3,                  # streams at once
     "chat": False,             # show chat over live streams
-    "look": dict(LOOK),        # how chat looks
+    "mark": False,             # show the site's name on the picture
+    "look": dict(LOOK),        # how both look
     "plex": {"url": "", "token": ""},
     "ntfy": {"on": False, "url": "", "token": ""},
 }
 # None means "same as the usual setting"
 CHANNEL = {"id": "", "num": 0, "name": "", "image": "", "youtube": "", "handle": "", "twitch": "", "kick": "",
-           "order": None, "quality": None, "offline": None, "chat": None, "look": None, "notify": True, "on": True}
+           "extra": "", "extra_name": "", "extra_handle": "",  # another YouTube channel to play while they're offline
+           "order": None, "quality": None, "offline": None, "chat": None, "mark": None, "look": None, "notify": True, "on": True, "verified": False}
 
 
 def path(name):

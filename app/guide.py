@@ -36,7 +36,7 @@ def shows(config, watch, plans, c, now=None):
         for i in plans.items(c):
             a, b = i["start"], i["start"] + i["secs"]
             if b > t + 60 and a < end:
-                out.append((max(a, t), b, i["title"], "", "From %s's YouTube channel." % c["name"], "Video"))
+                out.append((max(a, t), b, i["title"], "", ("An old stream by %s, on %s." % (c["name"], store.NAMES[i["site"]])) if config.usual(c, "offline") == "streams" else "From %s on YouTube." % (c["extra_name"] or c["name"] if config.usual(c, "offline") == "extra" else c["name"]), "Rerun" if config.usual(c, "offline") == "streams" else "Video"))
     if len(out) <= bool(order):
         while t < end:
             b = (int(t) // 10800 + 1) * 10800

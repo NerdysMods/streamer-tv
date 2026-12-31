@@ -37,7 +37,7 @@ def chat_look(v):
     if not isinstance(v, dict):
         raise Bad("That chat layout doesn't look right")
     out = {**store.LOOK, **{k: v[k] for k in store.LOOK if k in v}}
-    for k, (low, high) in {"w": (10, 100), "h": (10, 100), "x": (0, 90), "y": (0, 90), "size": (50, 250), "back": (0, 100), "delay": (0, 60), "stay": (0, 600)}.items():
+    for k, (low, high) in {"mx": (0, 98), "my": (0, 98), "ms": (2, 20), "mo": (10, 100), "w": (10, 100), "h": (10, 100), "x": (0, 90), "y": (0, 90), "size": (50, 250), "back": (0, 100), "delay": (0, 60), "stay": (0, 600)}.items():
         if isinstance(out[k], bool) or not isinstance(out[k], (int, float)) or not low <= out[k] <= high:
             raise Bad("That chat layout doesn't look right")
         out[k] = round(out[k], 1)
@@ -63,42 +63,52 @@ class App:
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
                           "now": now[0][2] if now else "", "problems": self.watch.problems(x["id"])})
         return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent,
-                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "max": c["max"], "chat": c["chat"], "look": c["look"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
+                "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": c["plex"]["url"], "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
 
     def find(self, text):
-        """What was pasted, plus channels with the same name on the other sites."""
+        """Looks a name up on every site. A link gives exactly that channel, plus likely matches on the other sites."""
         try:
             site, ref = sites.read_link(str(text or "")[:300])
         except ValueError as e:
             raise Bad(str(e)) from None
-
-        def ask(s, r):
-            try:
-                return sites.look(s, r)
-            except sites.NotFound:
-                return None
-            except Exception as e:
-                print("find:", s, r, repr(e)[:200], flush=True)
-                return {"site": s, "err": "%s didn't answer. Try again in a minute" % store.NAMES[s]}
-        found = []
+        out, sure = {s: [] for s in store.SITES}, None
         if site:
-            first = ask(site, ref)
-            if not first:
-                raise Bad("There's no such channel on " + store.NAMES[site])
-            if first.get("err"):
-                raise Bad(first["err"])
-            found = [first]
-            name = first["handle"].lstrip("@") if site == "youtube" else first["id"]
-        else:
-            name = ref
-        if name:
-            rest = [(s, "@" + name if s == "youtube" else name.lower()) for s in store.SITES if s != site and (s == "youtube" or re.fullmatch(r"[\w-]{2,40}", name))]
-            with ThreadPoolExecutor(3) as pool:
-                found += [x for x in pool.map(lambda a: ask(*a), rest) if x]
-        if not any("id" in x for x in found):
-            raise Bad("Nobody with that name on Twitch, Kick or YouTube. Try pasting a link instead")
-        return {"found": found, "sure": site or ""}
+            try:
+                sure = sites.look(site, ref)
+            except sites.NotFound:
+                raise Bad("There's no such channel on " + store.NAMES[site]) from None
+            except Exception as e:
+                print("find:", site, ref, repr(e)[:200], flush=True)
+                raise Bad("%s didn't answer. Try again in a minute" % store.NAMES[site], 502) from None
+            out[site] = [{**sure, "same": True}]
+            ref = sure["handle"].lstrip("@") or sure["name"] if site == "youtube" else sure["name"]
+        failed = []
+
+        def ask(s):
+            try:
+                l = sites.search(s, ref)
+                if sure and sites.plain(sure["name"]) != sites.plain(ref) and not any(x["same"] for x in l):
+                    l = sites.search(s, sure["name"]) or l
+                return s, l
+            except Exception as e:
+                print("find:", s, repr(e)[:200], flush=True)
+                failed.append(s)
+                return s, []
+        with ThreadPoolExecutor(3) as pool:
+            out.update(dict(pool.map(ask, [s for s in store.SITES if s != site])))
+        if not any(out.values()):
+            raise Bad("Nobody like that on Twitch, Kick or YouTube. Check the spelling, or paste a link" if not failed else "Some sites didn't answer. Try again in a minute")
+        # what to tick to begin with: the best one on each site, if the name is the same and it isn't somebody's empty copy
+        pick = {}
+        for s, l in out.items():
+            best = next((x for x in l if x["same"]), None)
+            if best and (s == site or best["verified"] or best["fans"] >= 1000):
+                pick[s] = best["id"]
+        if not pick:
+            s, x = max(((s, l[0]) for s, l in out.items() if l), key=lambda v: (v[1]["verified"], v[1]["fans"]))
+            pick[s] = x["id"]
+        return {"found": out, "pick": pick, "sure": site or "", "failed": [store.NAMES[s] for s in failed]}
 
     def save_channel(self, b):
         c = self.config.get()
@@ -114,7 +124,7 @@ class App:
         n["name"] = re.sub(r"\s+", " ", str(n["name"])).strip()[:60]
         if not n["name"]:
             raise Bad("Give it a name")
-        for k, want in (("youtube", r"(UC[\w-]{22})?"), ("handle", r"(@[^\s/<>\"]{1,60})?"), ("twitch", r"\w{0,40}"), ("kick", r"[\w-]{0,40}"), ("image", r"(https://[^\s\"<>]{1,500})?")):
+        for k, want in (("youtube", r"(UC[\w-]{22})?"), ("extra", r"(UC[\w-]{22})?"), ("handle", r"(@[^\s/<>\"]{1,60})?"), ("extra_handle", r"(@[^\s/<>\"]{1,60})?"), ("twitch", r"\w{0,40}"), ("kick", r"[\w-]{0,40}"), ("image", r"(https://[^\s\"<>]{1,500})?")):
             if not isinstance(n[k], str) or not re.fullmatch(want, n[k]):
                 raise Bad("That %s doesn't look right" % ("picture" if k == "image" else store.NAMES.get(k, "YouTube") + " channel"))
         if not (n["youtube"] or n["twitch"] or n["kick"]):
@@ -128,10 +138,15 @@ class App:
             raise Bad("Channel %d is already taken" % n["num"])
         if n["order"] is not None:
             site_order(n["order"])
-        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "screen", "videos"):
+        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "screen", "streams", "videos", "extra"):
             raise Bad("That setting doesn't look right")
         n["look"] = None if n["look"] is None else chat_look(n["look"])
-        n["chat"] = None if n["chat"] is None else n["chat"] is True
+        n["extra_name"] = str(n["extra_name"])[:60]
+        if n["offline"] == "extra" and not n["extra"]:
+            raise Bad("Pick the other channel to play while they're offline")
+        for k in ("chat", "mark"):
+            n[k] = None if n[k] is None else n[k] is True
+        n["verified"] = n["verified"] is True
         n["notify"], n["on"] = bool(n["notify"]), bool(n["on"])
         c["channels"] = [n if x["id"] == n["id"] else x for x in c["channels"]] + ([] if old else [n])
         self.config.update(channels=c["channels"])
@@ -156,13 +171,14 @@ class App:
                 raise Bad("Pick a quality from the list")
             new["quality"] = b["quality"]
         if "offline" in b:
-            if b["offline"] not in ("screen", "videos"):
-                raise Bad("Pick one of the two")
+            if b["offline"] not in ("screen", "streams", "videos"):
+                raise Bad("Pick one from the list")
             new["offline"] = b["offline"]
         if "sponsors" in b:
             new["sponsors"] = b["sponsors"] is True
-        if "chat" in b:
-            new["chat"] = b["chat"] is True
+        for k in ("chat", "mark"):
+            if k in b:
+                new[k] = b[k] is True
         if "look" in b:
             new["look"] = chat_look(b["look"])
         if "max" in b:
