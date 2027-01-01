@@ -3,7 +3,7 @@ const $ = (s, el) => (el || document).querySelector(s), $$ = (s, el) => [...(el 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const NAME = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" }, SITES = Object.keys(NAME);
 const QUALITY = { "1080p60": "Up to 1080p, 60 fps", "1080p30": "Up to 1080p, 30 fps", "720p60": "Up to 720p, 60 fps", "720p30": "Up to 720p, 30 fps", "480p": "Up to 480p", "360p": "Up to 360p" };
-const OFFLINE = { auto: "Play their YouTube channel, or old streams if they have none", screen: "Show \"Offline\"", streams: "Only play old streams", videos: "Only play YouTube videos" };
+const OFFLINE = { auto: "Play their YouTube channel, or old streams if they have none", first: "Play their old streams, or their YouTube channel if they have none", screen: "Show \"Offline\"", streams: "Only play old streams", videos: "Only play YouTube videos" };
 const RESUME = { yes: "Newest first, and pick up where I left off", random: "Random, and pick up where I left off", no: "Keep going like real TV, even when I'm not watching" };
 const KEEP = { close: "Until I close the browser", day: "1 day", week: "1 week", month: "30 days", always: "Unlimited, until I sign out" };
 const dur = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : s >= 60 ? Math.floor(s / 60) + " min" : Math.round(s) + " s";
