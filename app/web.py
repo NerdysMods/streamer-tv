@@ -48,6 +48,13 @@ def chat_look(v):
     return out
 
 
+def shots(pic):
+    """The addresses to try for a picture from guide.shows(), best first. YouTube doesn't have the big one for every video."""
+    if isinstance(pic, tuple):
+        return ["https://i.ytimg.com/vi/%s/%s%s.jpg" % (pic[1], size, "_live" if pic[0] == "live" else "") for size in ("maxresdefault", "mqdefault")]
+    return [pic] if pic else []
+
+
 class App:
     def __init__(self, config, live, plans, player, sessions):
         self.config, self.watch, self.plans, self.player, self.sessions = config, live, plans, player, sessions
@@ -62,7 +69,7 @@ class App:
             order = self.config.usual(x, "order")
             mine = self.plans.items(x) if x["on"] and self.plans.wanted(x) else []
             chans.append({**x, "live": {s: v for s, v in on.items() if v}, "best": next((s for s in order if on.get(s)), ""), "checked": self.watch.known(x["id"]),
-                          "now": now[0][2] if now else "", "waits": next((i["waits"] for i in mine if "waits" in i), None), "old": bool(mine and mine[0].get("old")), "problems": self.watch.problems(x["id"])})
+                          "now": now[0][2] if now else "", "shots": shots(now[0][6]) if now else [], "waits": next((i["waits"] for i in mine if "waits" in i), None), "old": bool(mine and mine[0].get("old")), "problems": self.watch.problems(x["id"])})
         return {"version": __version__, "now": time.time(), "channels": chans, "watching": self.player.list(), "seen_plex": self.seen_plex, "missing": play.tools(), "pushed": self.watch.sent, "stale": c["plex_stale"],
                 "settings": {"order": c["order"], "quality": c["quality"], "offline": c["offline"], "sponsors": c["sponsors"], "posters": c["posters"], "resume": c["resume"], "parts": c["parts"], "max": c["max"], "chat": c["chat"], "mark": c["mark"], "look": c["look"], "plex": {"url": plex.base(c), "set": bool(c["plex"]["token"])},
                              "ntfy": {"on": c["ntfy"]["on"], "url": c["ntfy"]["url"], "set": bool(c["ntfy"]["token"])}}}
