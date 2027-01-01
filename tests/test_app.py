@@ -250,6 +250,7 @@ class Reruns(Base):
         sites.streams = lambda s, r, count=15: asked.append(s) or ([{"id": "a", "site": s, "url": "u", "title": "Old", "secs": 7200}] if s == "twitch" else [])
         try:
             was2, sites.videos = sites.videos, lambda c, count=40: []
+            self.c.update(offline="auto")
             self.p.refresh(self.ch)  # the usual setting: no videos on YouTube, so it goes on to old streams
             self.assertEqual((self.p.now(self.ch)["site"], self.p.now(self.ch)["old"]), ("twitch", True))
             sites.videos = lambda c, count=40: [{"id": "v", "site": "youtube", "url": "u", "title": "Vid", "secs": 700}]
@@ -293,6 +294,77 @@ class Reruns(Base):
             a = web.App(self.c, self.w, self.p, play.Player(self.c, self.w, self.p), None)
             a.save_channel({"id": "aa", "offline": "first"})
             self.assertEqual(self.c.get()["channels"][0]["offline"], "first")
+        finally:
+            sites.streams, sites.videos = was, was2
+
+    def test_automatic(self):
+        was, was2, now = sites.streams, sites.videos, time.time()
+        make = lambda site, *l: [{"id": "%s%d" % (site, i), "site": site, "url": "u", "title": "%s %d" % (site, i), "secs": int(h * 3600), "date": now - d * 86400} for i, (d, h) in enumerate(l)]
+        have = {}
+
+        def get(k):
+            if isinstance(have.get(k), Exception):
+                raise have[k]
+            return [dict(v) for v in have.get(k, [])]
+        sites.streams, sites.videos = (lambda s, ref, count=15: get(s)), (lambda c, count=40: get("videos"))
+
+        def pick(fresh=True, **new):
+            have.clear()
+            have.update(new)
+            if fresh:
+                self.p.d.clear()
+            else:
+                self.p.d["aa"]["pick"]["until"] = now - 1
+                self.p.d["aa"]["tried"] = 0
+            self.p.refresh(self.ch, 0)
+            return (self.p.picked(self.ch) or {}).get("what"), (self.p.now(self.ch) or {}).get("site")
+        V = lambda *l: make("youtube", *l)
+        try:
+            self.ch["kick"] = "paula"
+            self.c.update(channels=[self.ch], offline="smart")
+            month = [(d, .35) for d in range(28)]
+            self.assertEqual(pick(videos=V(*month), youtube=make("youtube", (31.1, 7), (400, 5)), kick=make("kick", *[(d, 6) for d in range(15)])), ("kick", "kick"))  # Kick has most of them
+            self.assertTrue(self.p.now(self.ch)["old"])
+            self.assertEqual(self.p.picked(self.ch), {"what": "kick", "streamed": 90, "uploaded": 9.8})
+            self.assertEqual(pick(videos=V((2, 2), (9, 2)), youtube=make("youtube", (2191, 1.6))), ("videos", "youtube"))  # live shows that are normal videos
+            self.assertEqual(pick(videos=V((1, 1), (5, 1)), twitch=make("twitch", (17, 3), (40, 3))), ("videos", "youtube"))  # streams now and then
+            self.assertEqual(pick(videos=V((21, .5)), twitch=make("twitch", (16, 1), (20, .5), (25, .4))), ("twitch", "twitch"))
+            self.assertEqual(pick(twitch=make("twitch", (2, 9), (3, 9)), kick=make("kick", (.3, 9), (2, 9))), ("twitch", "twitch"))  # the same on both: the usual order
+            self.assertEqual(pick(videos=V((306, 1)), youtube=make("youtube", (1461, 1))), ("videos", "youtube"))  # nothing new: the newest
+            self.assertEqual(pick(), (None, None))
+            streams = make("twitch", (1, 4), (8, 4), (15, 4))
+            self.assertEqual(pick(videos=V((1, 1)), twitch=streams)[0], "twitch")
+            self.assertEqual(pick(False, videos=V((1, 2)), twitch=streams[:1])[0], "twitch")  # a slow month changes nothing
+            self.assertEqual(pick(False, videos=V((1, 2)), twitch=OSError("down"))[0], "twitch")  # nor does a site that's down
+            self.assertEqual(self.p.now(self.ch)["site"], "twitch")
+            self.p.d["aa"]["pick"]["until"] = now - 4 * 86400
+            self.p.d["aa"]["tried"] = 0
+            self.p.refresh(self.ch, 0)
+            self.assertEqual(self.p.picked(self.ch)["what"], "videos")  # until it's gone for days
+            self.assertEqual(pick(videos=V((1, 1)), twitch=streams)[0], "twitch")
+            self.assertEqual(pick(False, videos=V((1, 9)), twitch=streams[:1])[0], "videos")
+            have["videos"] = V((0, 1), (1, 9))
+            n = []
+            sites.streams = lambda *a, **k: n.append(1) or []
+            self.p.d["aa"]["tried"] = 0
+            self.p.refresh(self.ch, 0)
+            self.assertEqual(n, [])  # once a day is enough
+        finally:
+            sites.streams, sites.videos = was, was2
+
+    def test_keeps_the_place_when_the_setting_changes(self):
+        was, was2 = sites.streams, sites.videos
+        sites.streams = lambda s, ref, count=15: []
+        sites.videos = lambda c, count=40: [{"id": "v%d" % i, "site": "youtube", "url": "u", "title": "T%d" % i, "secs": 1000, "date": 0} for i in range(3)]
+        try:
+            self.c.update(offline="videos")
+            self.p.mark(self.ch, self.p.now(self.ch), 10, True)
+            self.p.finish(self.ch, self.p.now(self.ch))
+            self.p.mark(self.ch, self.p.now(self.ch), 432, True)
+            self.c.update(offline="smart")
+            self.p.refresh(self.ch)
+            n = self.p.now(self.ch)
+            self.assertEqual((n["id"], round(time.time() - n["start"])), ("v1", 432))
         finally:
             sites.streams, sites.videos = was, was2
 
