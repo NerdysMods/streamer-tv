@@ -146,7 +146,7 @@ class App:
             raise Bad("Channel %d is already taken" % n["num"])
         if n["order"] is not None:
             site_order(n["order"])
-        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "auto", "screen", "streams", "videos", "extra"):
+        if n["quality"] is not None and n["quality"] not in store.QUALITY or n["offline"] not in (None, "auto", "first", "screen", "streams", "videos", "extra"):
             raise Bad("That setting doesn't look right")
         n["look"] = None if n["look"] is None else chat_look(n["look"])
         n["extra_name"] = str(n["extra_name"])[:60]
@@ -247,7 +247,7 @@ class App:
                 raise Bad("Pick a quality from the list")
             new["quality"] = b["quality"]
         if "offline" in b:
-            if b["offline"] not in ("auto", "screen", "streams", "videos"):
+            if b["offline"] not in ("auto", "first", "screen", "streams", "videos"):
                 raise Bad("Pick one from the list")
             new["offline"] = b["offline"]
         if "sponsors" in b:
