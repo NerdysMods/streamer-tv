@@ -144,6 +144,22 @@ class Guide(Base):
         finally:
             sites.thumbnail, sites.videos = old
 
+    def test_pictures_behind_the_chat_box(self):
+        old, big = sites.videos, "https://i.ytimg.com/vi/%s/maxresdefault%s.jpg"
+        sites.videos = lambda c, count=40: [{"id": "vv", "site": "youtube", "url": "u", "title": "T", "secs": 900}]
+        g = lambda: web.App(self.c, self.w, self.p, play.Player(self.c, self.w, self.p), None).data()["channels"][0]["shots"]
+        try:
+            self.assertEqual(g(), [])
+            self.c.update(offline="videos")
+            self.p.refresh(self.ch)
+            self.assertEqual(g(), [big % ("vv", ""), "https://i.ytimg.com/vi/vv/mqdefault.jpg"])
+            self.on(youtube=sites.live("Hi", time.time() - 100, video="ll"))
+            self.assertEqual(g()[0], big % ("ll", "_live"))
+            self.on(kick=sites.live("Hi", time.time() - 100, pic="https://k/a?h=7"))
+            self.assertEqual(g(), ["https://k/a?h=7"])
+        finally:
+            sites.videos = old
+
     def test_posters(self):
         import io
         from PIL import Image
