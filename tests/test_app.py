@@ -269,6 +269,33 @@ class Reruns(Base):
         finally:
             sites.streams = was
 
+    def test_old_streams_first(self):
+        was, was2, old = sites.streams, sites.videos, []
+        sites.streams = lambda s, ref, count=15: list(old) if s == "twitch" else []
+        sites.videos = lambda c, count=40: [{"id": "v", "site": "youtube", "url": "u", "title": "Vid", "secs": 700}]
+
+        def again():
+            self.p.d["aa"]["tried"] = 0
+            self.p.refresh(self.ch, 0)
+            return self.p.now(self.ch)["title"]
+        try:
+            self.c.update(offline="first")
+            self.p.refresh(self.ch)
+            self.assertEqual(self.p.now(self.ch)["title"], "Vid")  # nothing saved, so their videos
+            old.append({"id": "s", "site": "twitch", "url": "u", "title": "Old one", "secs": 7000})
+            self.assertEqual(again(), "Old one")
+            self.assertEqual([v["id"] for v in self.p.d["aa"]["list"]], ["s"])
+            good, sites.streams = sites.streams, lambda s, ref, count=15: 1 / 0
+            self.assertEqual(again(), "Old one")  # a site that's down for a moment changes nothing
+            self.p.d.clear()
+            self.p.refresh(self.ch)
+            self.assertEqual(self.p.now(self.ch)["title"], "Vid")
+            a = web.App(self.c, self.w, self.p, play.Player(self.c, self.w, self.p), None)
+            a.save_channel({"id": "aa", "offline": "first"})
+            self.assertEqual(self.c.get()["channels"][0]["offline"], "first")
+        finally:
+            sites.streams, sites.videos = was, was2
+
 
 class Queue(Base):
     def test_picks_up_and_puts_new_ones_next(self):
