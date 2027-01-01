@@ -16,7 +16,7 @@ DEFAULTS = {
     "channels": [],            # see CHANNEL
     "order": list(SITES),      # which site to use when a streamer is live on more than one
     "quality": "1080p60",      # the highest quality to use
-    "offline": "auto",         # auto: their YouTube videos, or old streams if there are none. first: old streams first, or YouTube videos if there are none. screen: an "offline" picture. streams or videos: only that
+    "offline": "smart",        # smart: old streams or YouTube videos, whichever they make more of. auto: their YouTube videos, or old streams if there are none. first: old streams first, or YouTube videos if there are none. screen: an "offline" picture. streams or videos: only that
     "plex_stale": False,       # channels changed, and Plex wasn't told yet
     "plex_at": "",             # where Plex last asked from, to make a link to it
     "resume": True,            # old streams and videos: pick up where you left off. "random": the same, in any order. False: a schedule that keeps going, like real TV

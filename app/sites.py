@@ -254,20 +254,20 @@ def search(site, text):
 
 
 def _youtube_list(cid, tab, count, shortest):
-    p = subprocess.run(["yt-dlp", "--flat-playlist", "--no-warnings", "-I", "1:%d" % count, "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(availability)s\t%(title)s",
+    p = subprocess.run(["yt-dlp", "--flat-playlist", "--no-warnings", "--extractor-args", "youtubetab:approximate_date", "-I", "1:%d" % count, "--print", "%(id)s\t%(duration)s\t%(live_status)s\t%(availability)s\t%(timestamp)s\t%(title)s",
                         "https://www.youtube.com/channel/%s/%s" % (cid, tab)], capture_output=True, text=True, timeout=90)
     out = []
     for line in p.stdout.splitlines():
-        v = line.split("\t", 4)
-        if len(v) == 5 and re.fullmatch(r"\d+(\.\d+)?", v[1]) and float(v[1]) >= shortest and v[2] not in ("is_live", "is_upcoming") and v[3] not in ("subscriber_only", "premium_only", "needs_auth", "private"):
-            out.append({"id": v[0], "site": "youtube", "url": "https://www.youtube.com/watch?v=" + v[0], "title": v[4][:200], "secs": int(float(v[1]))})
+        v = line.split("\t", 5)
+        if len(v) == 6 and re.fullmatch(r"\d+(\.\d+)?", v[1]) and float(v[1]) >= shortest and v[2] not in ("is_live", "is_upcoming") and v[3] not in ("subscriber_only", "premium_only", "needs_auth", "private"):
+            out.append({"id": v[0], "site": "youtube", "url": "https://www.youtube.com/watch?v=" + v[0], "title": v[5][:200], "secs": int(float(v[1])), "date": int(float(v[4])) if re.fullmatch(r"\d+(\.\d+)?", v[4]) else 0})
     if not out and p.returncode and "does not have a" not in p.stderr:
         raise RuntimeError((p.stderr.strip().splitlines() or ["yt-dlp failed"])[-1][:200])
     return out
 
 
 def videos(cid, count=40):
-    """The channel's newest normal videos: [{"id", "site", "url", "title", "secs"}]"""
+    """The channel's newest normal videos: [{"id", "site", "url", "title", "secs", "date"}]. YouTube's dates are rough ones, like "2 weeks ago"."""
     return _youtube_list(cid, "videos", count, 60)
 
 
@@ -276,18 +276,18 @@ def streams(site, ref, count=15):
     if site == "youtube":
         return _youtube_list(ref, "streams", count, 300)
     if site == "twitch":
-        q = 'query{user(login:%s){videos(first:%d,type:ARCHIVE,sort:TIME){edges{node{id title lengthSeconds status previewThumbnailURL(width:1280,height:720)}}}}}' % (json.dumps(ref), count)
+        q = 'query{user(login:%s){videos(first:%d,type:ARCHIVE,sort:TIME){edges{node{id title lengthSeconds status createdAt previewThumbnailURL(width:1280,height:720)}}}}}' % (json.dumps(ref), count)
         r = web().post("https://gql.twitch.tv/gql", headers=TWITCH, json={"query": q}, timeout=12)
         r.raise_for_status()
         l = [e["node"] for e in ((r.json()["data"]["user"] or {}).get("videos") or {}).get("edges", [])]
-        return [{"id": v["id"], "site": site, "url": "https://www.twitch.tv/videos/" + v["id"], "title": live(v["title"], 0)["title"], "secs": v["lengthSeconds"], "pic": "" if "404_processing" in (v.get("previewThumbnailURL") or "") else v.get("previewThumbnailURL") or ""} for v in l if v["status"] == "RECORDED" and v["lengthSeconds"] >= 300]
+        return [{"id": v["id"], "site": site, "url": "https://www.twitch.tv/videos/" + v["id"], "title": live(v["title"], 0)["title"], "secs": v["lengthSeconds"], "date": when(v.get("createdAt")), "pic": "" if "404_processing" in (v.get("previewThumbnailURL") or "") else v.get("previewThumbnailURL") or ""} for v in l if v["status"] == "RECORDED" and v["lengthSeconds"] >= 300]
     r = web().get("https://kick.com/api/v2/channels/%s/videos" % ref, timeout=15)
     r.raise_for_status()
     out = []
     for v in r.json()[:count]:
         uid = (v.get("video") or {}).get("uuid", "")
         if uid and not v.get("is_live") and (v.get("duration") or 0) >= 300_000 and not (v.get("video") or {}).get("deleted_at") and not (v.get("video") or {}).get("is_private"):
-            out.append({"id": uid, "site": site, "url": "https://kick.com/%s/videos/%s" % (ref, uid), "title": live(v.get("session_title"), 0)["title"], "secs": v["duration"] // 1000})
+            out.append({"id": uid, "site": site, "url": "https://kick.com/%s/videos/%s" % (ref, uid), "title": live(v.get("session_title"), 0)["title"], "secs": v["duration"] // 1000, "date": when(v.get("start_time") or v.get("created_at"))})
     return out
 
 

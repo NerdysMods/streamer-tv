@@ -19,7 +19,7 @@ class Plans:
         self.changed = lambda: None
 
     def wanted(self, ch):
-        return {"auto": True, "first": True, "streams": True, "videos": bool(ch["youtube"]), "extra": bool(ch["extra"])}.get(self.config.usual(ch, "offline"), False)
+        return {"smart": True, "auto": True, "first": True, "streams": True, "videos": bool(ch["youtube"]), "extra": bool(ch["extra"])}.get(self.config.usual(ch, "offline"), False)
 
     def source(self, ch):
         """Changes whenever the schedule has to be made again."""
@@ -32,6 +32,8 @@ class Plans:
         how, more = self.config.usual(ch, "offline"), {"count": MANY} if far or self.mixed(ch) else {}
         if how in ("videos", "extra"):
             return sites.videos(ch["youtube" if how == "videos" else "extra"], **more)
+        if how == "smart":
+            return self._smart(ch, more)
         err = None
         if how == "auto" and ch["youtube"]:
             try:
@@ -54,6 +56,58 @@ class Plans:
         if err:
             raise err
         return []
+
+    def _smart(self, ch, more):
+        """Old streams for a streamer, videos for a YouTuber: whichever they made clearly more of in the last month, looked at once a day.
+        Old streams come from the site that has most of them."""
+        p, now = self.d.get(ch["id"]) or {}, time.time()
+        pick = p.get("pick") or {}
+
+        def get(what):
+            if what == "videos":
+                return sites.videos(ch["youtube"], **more)
+            return [{**v, "old": True} for v in sites.streams(what, ch[what], **({"count": 60} if more else {}))]
+        if now < pick.get("until", 0):
+            l = get(pick["what"])
+            if l:
+                return l
+        lists, err, order = {}, None, self.config.usual(ch, "order")
+        for what in ["videos"] * bool(ch["youtube"]) + order:
+            try:
+                lists[what] = get(what)
+            except Exception as e:
+                err = e
+        if err and pick and pick["what"] not in lists and now < pick["until"] + 3 * 86400:
+            raise err  # the site it plays from is down, so keep what there is for a while
+        have = [k for k in lists if lists[k]]
+        if not have:
+            if err:
+                raise err
+            return []
+        month = {k: [v for v in l if v.get("date", 0) > now - 31 * 86400] for k, l in lists.items()}
+        hours = {k: sum(v["secs"] for v in l) / 3600 for k, l in month.items()}
+        newest = lambda k: max(v.get("date", 0) for v in lists[k])
+        old = [s for s in order if s in have]
+        best = max([hours[s] for s in old] or [0])
+        site = next((s for s in old if hours[s] > .7 * best), "") if best else max(old, key=newest, default="")
+        if err and pick.get("what") in have:
+            what = pick["what"]  # a site didn't answer, so this isn't the time to change anything
+        elif not site or "videos" not in have:
+            what = site or "videos"
+        elif not best and not hours["videos"]:
+            what = max(("videos", site), key=newest)  # nothing new for a month
+        else:
+            was = pick.get("what", "videos") != "videos"  # once it's streams, a slow month doesn't change it right away
+            what = site if len(month[site]) >= (1 if was else 3) and best >= hours["videos"] * (1 if was else 3) else "videos"
+        with self.lock:
+            p["pick"] = {"what": what, "until": now + (3600 if err else 86400), "streamed": round(best, 1), "uploaded": round(hours.get("videos", 0), 1)}
+        return lists[what]
+
+    def picked(self, ch):
+        """What the automatic choice chose, and why: {"what", "streamed", "uploaded"}, or None"""
+        p = self.d.get(ch["id"]) or {}
+        if self.config.usual(ch, "offline") == "smart" and p.get("src") == self.source(ch) and p.get("pick"):
+            return {k: p["pick"][k] for k in ("what", "streamed", "uploaded")}
 
     def queue(self, ch):
         return bool(self.config.usual(ch, "resume"))
@@ -83,6 +137,9 @@ class Plans:
                         p["items"] = [i for i in p["items"] if i["start"] < now + 900]
                     p["list"] = new
                     p["got"] = now
+                    at = p.get("at")
+                    if at and at["src"] != src and any(v["id"] == at["item"]["id"] for v in new):
+                        at["src"] = src  # a setting changed, but this video still plays here, so keep the place
                     self._tidy(p)
             except Exception as e:
                 print("videos:", ch["name"], str(e)[:200], flush=True)
