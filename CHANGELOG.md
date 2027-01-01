@@ -1,5 +1,10 @@
 # What's new
 
+## 1.2.2 (December 31, 2026)
+
+**Changed**
+- The box where you place the chat now shows a picture from one of **your own** streamers almost all the time. It uses someone who is live, on Kick too, or else the latest video or old stream from someone you added. Before, it stayed a plain color unless somebody was live on YouTube or Twitch. The pictures come straight from the sites, and none are part of Streamer TV.
+
 ## 1.2.1 (December 31, 2026)
 
 **Fixed**
