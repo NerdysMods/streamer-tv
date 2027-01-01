@@ -1,5 +1,10 @@
 # What's new
 
+## 1.2.3 (December 31, 2026)
+
+**New**
+- **Old streams first.** A new choice under "When they're offline": *Play their old streams, or their YouTube channel if they have none*. Before, you could only put YouTube first, or play old streams and nothing else. Pick it for everyone in Settings, or for a single streamer.
+
 ## 1.2.2 (December 31, 2026)
 
 **Changed**
