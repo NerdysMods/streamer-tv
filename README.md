@@ -11,7 +11,7 @@ It pretends to be a TV tuner (an HDHomeRun), so Plex treats streamers like anten
 - **A page to manage it all.** Type a name or paste a link, and it searches all three sites. Verified channels have a check mark and come first.
 - **One channel per streamer**, even if they stream to several sites at once. You pick which site is used first. If one ends, the next one takes over.
 - **Settings for each streamer:** picture quality, site order, channel number, phone alerts and more.
-- **When someone is offline**, their channel plays their YouTube videos, or old streams if they have none. You can also put old streams first, have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
+- **When someone is offline**, their channel plays old streams if they're mostly a streamer, or their YouTube videos if they're mostly a YouTuber. It works that out by itself from what they did in the last month. You can also pick one yourself, have it show "Offline", stick to one of those, or play another YouTube channel, like one with highlights. The guide shows what's on.
 - **It remembers your place.** Videos and old streams play newest first, with anything new next in line, or in random order. Turn the TV off halfway, and it picks up there next time. You can also let it run on a clock, like real TV.
 - **Episodes in parts** play from part 1 on, in order.
 - **Drag your channels** into the order you want them in Plex.

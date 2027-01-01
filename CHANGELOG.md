@@ -1,5 +1,14 @@
 # What's new
 
+## 1.2.4 (December 31, 2026)
+
+**New**
+- **Automatic** under "When they're offline". It works out by itself if someone is mostly a streamer or mostly a YouTuber, by comparing how many hours they streamed and uploaded in the last month. Streamers get their old streams, from the site that has most of them, and YouTubers get their videos. It checks again every day, and a streamer's settings say what it picked and why.
+- New installs start with it. If you already use Streamer TV, nothing changes until you pick it in Settings or for a single streamer.
+
+**Changed**
+- Changing "When they're offline" no longer loses your place in a video, as long as that video is still one the channel plays.
+
 ## 1.2.3 (December 31, 2026)
 
 **New**
