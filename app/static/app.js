@@ -235,7 +235,7 @@ const TALK = [["Mika", "#ff9bd2", "no way that just worked"], ["old_dave", "#7fb
 const SPOTS = { "Top left": [1, 4], "Top right": [99, 4], "Bottom left": [1, 96], "Bottom right": [99, 96] };
 function chatBox(el, look, back) {
   const l = { ...look }, slide = (n, label, min, max, unit) => "<label>" + label + ' <span class="dim" data-v="' + n + '"></span><input type="range" name="' + n + '" min="' + min + '" max="' + max + '" value="' + l[n] + '" data-u="' + unit + '"></label>';
-  el.innerHTML = '<div class="stage">' + (back ? '<img src="' + esc(back) + '" alt="" referrerpolicy="no-referrer">' : "") + '<div class="talk" tabindex="0" role="group" aria-label="Chat. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><div class="say">' +
+  el.innerHTML = '<div class="stage"><div class="talk" tabindex="0" role="group" aria-label="Chat. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><div class="say">' +
     TALK.map(t => '<p><b style="color:' + t[1] + '">' + t[0] + ":</b> " + esc(t[2]) + "</p>").join("") + '</div><i class="corner" title="Drag to change the size"></i></div><div class="wm" tabindex="0" role="group" aria-label="The site\'s name. Drag to move it, or use the arrow keys. Hold Shift with an arrow key to change its size"><span class="pill"><i></i>YouTube</span><i class="corner" title="Drag to change the size"></i></div></div><p class="dim" style="margin-top:8px">Drag things where you want them. Pull a corner to change the size.</p><div class="ifmark">' + slide("mo", "How solid the site\'s name is", 10, 100, "%") + '</div><div class="ifchat"><div class="acts spots">' +
     Object.keys(SPOTS).map(k => '<button type="button" class="btn" data-spot="' + k + '">' + k + "</button>").join("") + '</div><div class="pair">' + slide("size", "Chat text size", 50, 250, "%") + slide("solid", "How solid the text is", 10, 100, "%") + slide("back", "Chat background", 0, 100, "%") + "</div>" +
     '<div class="pair"><label>Show chat from<select name="from">' + options({ same: "The site you're watching", all: "Every site they're live on" }, l.from) + '</select></label><label>Messages stay<select name="stay">' + options({ 0: "Until there's no room", 15: "15 seconds", 30: "30 seconds", 60: "1 minute" }, String(l.stay)) + "</select></label></div>" +
@@ -261,12 +261,21 @@ function chatBox(el, look, back) {
   t.onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return; e.preventDefault(); if (e.shiftKey) { l.w += d[0]; l.h += d[1]; } else { l.x += d[0]; l.y += d[1]; } show(); };
   $$("[data-spot]", el).forEach(b => { b.onclick = () => { const [x, y] = SPOTS[b.dataset.spot]; l.x = x > 50 ? x - l.w : x; l.y = y > 50 ? y - l.h : y; show(); }; });
   $$("[name]", el).forEach(i => { i.oninput = () => { l[i.name] = i.type === "checkbox" ? i.checked : i.name === "from" ? i.value : +i.value; show(); }; });
-  show(); new ResizeObserver(show).observe(st);
+  show(); new ResizeObserver(show).observe(st); backdrop(st, back);
   const get = () => ({ ...l });
   get.show = (chat, mark) => { t.hidden = !chat; wm.hidden = !mark; $(".ifchat", el).hidden = !chat; $(".ifmark", el).hidden = !mark; show(); };
   return get;
 }
-const thumb = c => c.live.youtube ? "https://i.ytimg.com/vi/" + c.live.youtube.video + "/maxresdefault_live.jpg" : c.live.twitch ? "https://static-cdn.jtvnw.net/previews-ttv/live_user_" + c.twitch + "-1280x720.jpg" : "";
+// Pictures for behind the chat box, straight from the sites: this streamer's, then whoever is live, then someone's latest video
+const shots = first => [first, ...D.channels.filter(c => c.best), ...D.channels.filter(c => !c.best)].flatMap(c => c ? c.shots : []).slice(0, 12);
+function backdrop(st, urls) {
+  const next = () => {
+    const u = urls.shift(); if (!u) return; const i = new Image();
+    i.alt = ""; i.referrerPolicy = "no-referrer"; i.onerror = next; i.onload = () => { if (i.naturalWidth > 120) st.prepend(i); else next(); };  // YouTube sends a tiny gray one when it doesn't have it
+    i.src = u;
+  };
+  next();
+}
 
 // One streamer's settings
 
@@ -303,7 +312,7 @@ function edit(c) {
   const need = () => { $(".need", f).hidden = (f.offline.value || S.offline) !== "videos" || !!f.youtube.value.trim(); $$(".res1", f).forEach(x => { x.hidden = (f.offline.value || S.offline) === "screen"; }); const o = $(".second", f); o.hidden = f.offline.value !== "extra"; if (!o.hidden && !o.innerHTML) pickSecond(o, second); };
   let look = null; const three = v => v === "" ? null : v === "on", own = () => {
     const o = $(".own", f), talk = three(f.chat.value) ?? S.chat, mark = three(f.mark.value) ?? S.mark; $(".ownt", f).hidden = !talk && !mark; o.hidden = !f.own.checked || !talk && !mark;
-    if (!o.hidden && !look) look = chatBox(o, c.look || S.look, thumb(c)); if (look) look.show(talk, mark);
+    if (!o.hidden && !look) look = chatBox(o, c.look || S.look, shots(c)); if (look) look.show(talk, mark);
   }; f.chat.onchange = f.mark.onchange = f.own.onchange = own; own();
   f.same.onchange = () => { $(".ord", f).hidden = f.same.checked; }; f.offline.onchange = f.youtube.oninput = need; need();
   $$(".x", m).forEach(b => { b.onclick = closeBox; }); m.onpointerdown = e => { if (e.target === m) closeBox(); };
@@ -339,7 +348,7 @@ function settings(el) {
     '<form class="card" id="pw"><h2>Password</h2><label>Current password<input type="password" name="old" autocomplete="current-password" required></label><label>New password<input type="password" name="fresh" minlength="8" autocomplete="new-password" required></label><p class="err" role="alert"></p><div class="acts"><button class="btn">Change password</button><button type="button" class="btn all">Sign out everywhere</button></div></form>';
   const save = async part => { await api("/api/settings", part); toast("Saved"); await load(); }, on = (id, words, job) => { const f = $(id, el); f.onsubmit = e => { e.preventDefault(); busy($(id === "#pw" ? ".btn" : ".btn.main", f), words, () => job(f)); }; return f; };
   const u = on("#usual", "Saving", f => save({ order: get(), quality: f.quality.value, offline: f.offline.value, resume: unhow(f.resume.value), sponsors: f.sponsors.checked, parts: f.parts.checked, posters: f.posters.checked, max: +f.max.value })), get = orderBox($(".ord", u), s.order.slice());
-  on("#chat", "Saving", f => save({ chat: f.chat.checked, mark: f.mark.checked, look: place() })); const live = D.channels.find(c => thumb(c)), place = chatBox($(".where", el), s.look, live && thumb(live)), cf = $("#chat", el), both = () => { $(".where", cf).hidden = !cf.chat.checked && !cf.mark.checked; place.show(cf.chat.checked, cf.mark.checked); };
+  on("#chat", "Saving", f => save({ chat: f.chat.checked, mark: f.mark.checked, look: place() })); const place = chatBox($(".where", el), s.look, shots()), cf = $("#chat", el), both = () => { $(".where", cf).hidden = !cf.chat.checked && !cf.mark.checked; place.show(cf.chat.checked, cf.mark.checked); };
   cf.chat.onchange = cf.mark.onchange = both; both();
   const ntfyPart = f => ({ ntfy: { on: f.on.checked, url: f.url.value, token: f.token.value } });
   const n = on("#ntfy", "Saving", async f => { if (f.on.checked && !f.url.value.trim()) throw new Error("Type your ntfy address first"); await save(ntfyPart(f)); f.token.value = ""; });
